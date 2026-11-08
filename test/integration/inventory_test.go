@@ -169,7 +169,8 @@ func TestGCRemovesInventoryWithItsVersion(t *testing.T) {
 	for serial := 1; serial <= 3; serial++ {
 		withGraph := fmt.Sprintf(`{"version":4,"serial":%d,"lineage":"l","resources":[
 			{"module":"module.m","mode":"managed","type":"t","name":"a","provider":"p","instances":[{"dependencies":["module.m.t.b"]}]},
-			{"module":"module.m","mode":"managed","type":"t","name":"b","provider":"p","instances":[{}]}]}`, serial)
+			{"module":"module.m","mode":"managed","type":"t","name":"b","provider":"p","instances":[{}]}],
+			"outputs":{"o":{"value":"v","type":"string"}}}`, serial)
 		_, err := s.Put(ctx, alice, k, "", []byte(withGraph), nil)
 		require.NoError(t, err)
 	}
@@ -179,7 +180,7 @@ func TestGCRemovesInventoryWithItsVersion(t *testing.T) {
 	var versions int
 	require.NoError(t, admin.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+inSchema("STATE_VERSIONS")+" WHERE STATE_KEY = ?", k).Scan(&versions))
 	assert.Equal(t, 1, versions)
-	for _, table := range []string{"STATE_INSTANCES", "STATE_DEPENDENCIES", "STATE_MODULES"} {
+	for _, table := range []string{"STATE_INSTANCES", "STATE_DEPENDENCIES", "STATE_MODULES", "STATE_OUTPUTS"} {
 		var kept int
 		require.NoError(t, admin.QueryRowContext(ctx, "SELECT COUNT(DISTINCT VERSION_ID) FROM "+inSchema(table)+" WHERE STATE_KEY = ?", k).Scan(&kept))
 		assert.Equal(t, 1, kept, "no %s rows are left for removed versions", table)

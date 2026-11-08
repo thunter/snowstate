@@ -111,6 +111,7 @@ func TestGraphViewsDrawTheRealState(t *testing.T) {
 		{ID: `#module.zone["a.b"].terraform_data.route`, Label: "terraform_data.route", Kind: "resource", Parent: `#module.zone["a.b"]`},
 		{ID: `#module.zone["c"]`, Label: `zone["c"]`, Kind: "module"},
 		{ID: `#module.zone["c"].terraform_data.route`, Label: "terraform_data.route", Kind: "resource", Parent: `#module.zone["c"]`},
+		{ID: "#output.greeting", Label: "greeting", Kind: "output"},
 		{ID: "#terraform_data.after_zone", Label: "terraform_data.after_zone", Kind: "resource"},
 		{ID: "#terraform_data.counted", Label: "terraform_data.counted", Kind: "resource"},
 		{ID: "#terraform_data.keyed", Label: "terraform_data.keyed", Kind: "resource"},
@@ -218,5 +219,76 @@ func TestIdentityReachesTheViews(t *testing.T) {
 	var leaks int
 	require.NoError(t, admin.QueryRowContext(ctx, "SELECT COUNT_IF(TO_JSON(IDENTIFYING_ATTRIBUTES) ILIKE '%SECRET%') FROM "+
 		inSchema("GRAPH_NODES")+" WHERE STATE_KEY = ?", k).Scan(&leaks))
+	assert.Zero(t, leaks)
+}
+
+// TestOutputsAndLinksBetweenStates writes a state real Terraform produced while
+// reading another snowstate state, before and after that state exists.
+func TestOutputsAndLinksBetweenStates(t *testing.T) {
+	ctx := context.Background()
+	app, err := os.ReadFile(filepath.Join(repoRoot(t), "pkg", "snowstate", "inventory", "testdata", "remote-terraform.json"))
+	require.NoError(t, err)
+	s := newService(t, newStore(t))
+	k := key(t)
+	const target = "platform/net-terraform/prod"
+	_, err = s.Put(ctx, alice, k, "", app, nil)
+	require.NoError(t, err)
+
+	var typ string
+	var sensitive bool
+	require.NoError(t, admin.QueryRowContext(ctx, "SELECT TYPE, SENSITIVE FROM "+inSchema("CURRENT_OUTPUTS")+
+		" WHERE STATE_KEY = ? AND NAME = 'db_password'", k).Scan(&typ, &sensitive))
+	assert.Equal(t, `"string"`, typ)
+	assert.True(t, sensitive)
+
+	exists := func() bool {
+		var e bool
+		require.NoError(t, admin.QueryRowContext(ctx, "SELECT TARGET_IN_GRAPH FROM "+inSchema("CURRENT_STATE_LINKS")+
+			" WHERE STATE_KEY = ? AND TARGET_KEY = ?", k, target).Scan(&e))
+		return e
+	}
+	assert.False(t, exists())
+
+	nodes, edges := graph(t, k, "resource", "")
+	assert.Contains(t, nodes, node{ID: "#output.db_password", Label: "db_password", Kind: "output", Parent: ""})
+	assert.Contains(t, edges, edge{Source: "", Target: "#output.db_password", Kind: "contains"})
+	placeholder := "#state:" + target
+	assert.Contains(t, edges, edge{Source: "#data.terraform_remote_state.net", Target: placeholder, Kind: "reads state", Dangling: true})
+	assert.Contains(t, nodes, node{ID: placeholder, Label: target, Kind: "missing"}, "the placeholder belongs to the reader")
+
+	// A target that exists but has no Inventory still has no node to end at.
+	_, err = s.Put(ctx, alice, target, "", []byte(`{"serial":1,"lineage":"l","encrypted_data":"AAAA","encryption_version":"v0"}`), nil)
+	require.NoError(t, err)
+	assert.False(t, exists(), "an encrypted target isn't in the graph")
+	_, edges = graph(t, k, "resource", "")
+	assert.Contains(t, edges, edge{Source: "#data.terraform_remote_state.net", Target: placeholder, Kind: "reads state", Dangling: true})
+
+	// Two states reading the same missing state get a placeholder each.
+	other := key(t)
+	_, err = s.Put(ctx, alice, other, "", app, nil)
+	require.NoError(t, err)
+	var ids, distinct int
+	require.NoError(t, admin.QueryRowContext(ctx, "SELECT COUNT(ID), COUNT(DISTINCT ID) FROM "+inSchema("GRAPH_NODES")+
+		" WHERE LEVEL = 'resource' AND STATE_KEY IN (?, ?)", k, other).Scan(&ids, &distinct))
+	assert.Equal(t, ids, distinct, "node IDs stay unique across a whole-estate query")
+	var missing int
+
+	_, err = s.Put(ctx, alice, target, "", body(2), nil)
+	require.NoError(t, err)
+	assert.True(t, exists())
+	_, edges = graph(t, k, "instance", "")
+	assert.Contains(t, edges, edge{Source: "#data.terraform_remote_state.net#instance", Target: target, Kind: "reads state"})
+	require.NoError(t, admin.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+inSchema("GRAPH_NODES")+
+		" WHERE STATE_KEY = ? AND KIND = 'missing'", k).Scan(&missing))
+	assert.Zero(t, missing)
+	var targetNodes int
+	require.NoError(t, admin.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+inSchema("GRAPH_NODES")+
+		" WHERE STATE_KEY = ? AND ID = ? AND KIND = 'state'", target, target).Scan(&targetNodes))
+	assert.Equal(t, 2, targetNodes, "the edge now ends at the real state's node")
+
+	var leaks int
+	require.NoError(t, admin.QueryRowContext(ctx, "SELECT (SELECT COUNT_IF(TO_JSON(OBJECT_CONSTRUCT(*)) ILIKE '%SECRET%') FROM "+inSchema("STATE_OUTPUTS")+
+		" WHERE STATE_KEY = ?) + (SELECT COUNT_IF(TO_JSON(OBJECT_CONSTRUCT(*)) ILIKE '%SECRET%' OR TO_JSON(OBJECT_CONSTRUCT(*)) ILIKE '%127.0.0.1%') FROM "+
+		inSchema("STATE_LINKS")+" WHERE STATE_KEY = ?)", k, k).Scan(&leaks))
 	assert.Zero(t, leaks)
 }

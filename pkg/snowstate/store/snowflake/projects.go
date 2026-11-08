@@ -47,7 +47,7 @@ func (s *Store) Grants(schema, role string, perms []string) []string {
 		grant("INSERT", "TABLE "+qualified("AUDIT_LOG")),
 	}
 	if has["read"] {
-		for _, t := range []string{"STATES", "STATE_VERSIONS", "STATE_INSTANCES", "STATE_DEPENDENCIES", "STATE_MODULES", "LOCKS", "AUDIT_LOG"} {
+		for _, t := range []string{"STATES", "STATE_VERSIONS", "STATE_INSTANCES", "STATE_DEPENDENCIES", "STATE_MODULES", "STATE_OUTPUTS", "STATE_LINKS", "LOCKS", "AUDIT_LOG"} {
 			out = append(out, grant("SELECT", "TABLE "+qualified(t)))
 		}
 		out = append(out, grant("READ", "STAGE "+qualified("STATE_BLOBS")))
@@ -62,6 +62,8 @@ func (s *Store) Grants(schema, role string, perms []string) []string {
 			grant("SELECT, INSERT", "TABLE "+qualified("STATE_INSTANCES")),
 			grant("SELECT, INSERT", "TABLE "+qualified("STATE_DEPENDENCIES")),
 			grant("SELECT, INSERT", "TABLE "+qualified("STATE_MODULES")),
+			grant("SELECT, INSERT", "TABLE "+qualified("STATE_OUTPUTS")),
+			grant("SELECT, INSERT", "TABLE "+qualified("STATE_LINKS")),
 			grant("READ, WRITE", "STAGE "+qualified("STATE_BLOBS")),
 		)
 	}

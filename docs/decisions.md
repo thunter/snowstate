@@ -569,3 +569,17 @@ no two lists share one and changing either marks older Inventory as out of date.
 node shows its Instance's identifying attributes only when it has exactly one current object; deposed objects don't
 count. `inventory.enabled: false` saves versions with no Inventory, so `STATE_RESOURCES` lists them through the
 fallback, as before Inventory existed.
+
+**D89. Outputs keep no value, and a link keeps only a state key.** Real Terraform and OpenTofu both store a
+`terraform_remote_state` configuration's password in plain text, unmarked as sensitive, so extraction decodes only the
+`address` field, only for the `http` backend, and keeps nothing of it but the path after `/v1/states/`, once it passes
+the state key rules; an escaped or traversing path gives no key. The host isn't checked, because an Install can't know
+its own public address, so a path that names a local key is matched to it. A `config` the state marks sensitive gives no
+key, and if `backend` is marked sensitive or the markings can't be read, the link keeps only its source. Links to other
+backends record the backend type. Output types are kept as compact JSON. The real-tool fixtures came from a snowstate
+server on loopback with the in-memory test store, so the http backend data is exactly what the tools write. A target is
+in the graph only when it is a current state whose current version has extracted Inventory (`GRAPH_STATES`); otherwise
+the edge ends at a placeholder the reader owns, `<reader>#state:<target>`, so two readers never share an ID and a
+deleted target never clashes with its own history. Links resolve against current states, even in the history views, so a
+past version's edge can turn dangling after a later delete; they resolve only within one schema until #26.
+`INVENTORY_ROWS` now counts every Inventory row, outputs and links included. `codeVersion` is 5.

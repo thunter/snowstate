@@ -176,10 +176,14 @@ type Inventory struct {
 	Instances    []Instance
 	Dependencies []Dependency
 	Modules      []Module
+	Outputs      []Output
+	StateLinks   []StateLink
 }
 
 // Rows is how many rows the Inventory produces.
-func (i *Inventory) Rows() int { return len(i.Instances) + len(i.Dependencies) + len(i.Modules) }
+func (i *Inventory) Rows() int {
+	return len(i.Instances) + len(i.Dependencies) + len(i.Modules) + len(i.Outputs) + len(i.StateLinks)
+}
 
 // Instance is one real object a Resource manages or reads.
 type Instance struct {
@@ -351,4 +355,22 @@ func WithRequestMeta(ctx context.Context, m RequestMeta) context.Context {
 func RequestMetaFrom(ctx context.Context) RequestMeta {
 	m, _ := ctx.Value(requestMetaKey{}).(RequestMeta)
 	return m
+}
+
+// Output is a state output. Its value is never captured.
+type Output struct {
+	Name      string
+	Type      string // the type as state records it, as compact JSON
+	Sensitive bool
+}
+
+// StateLink is a terraform_remote_state data source reading another state.
+type StateLink struct {
+	From         string // the data source Instance's address
+	FromResource string
+	Backend      string // the backend type, such as http or s3
+	// TargetKey is the snowstate state key it reads, when the backend is
+	// http and its address is a snowstate one. Nothing else of the
+	// configuration is kept: it can hold a backend password.
+	TargetKey string
 }

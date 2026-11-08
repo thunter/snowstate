@@ -4,19 +4,23 @@
 package inventory
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"net/url"
 	"slices"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/thunter/snowstate/pkg/snowstate/keys"
 	"github.com/thunter/snowstate/pkg/snowstate/store"
 )
 
 // codeVersion changes whenever extraction changes what it captures. With the
 // allowlist it makes up a Rules fingerprint, so snowstate inventory rebuild
 // knows which versions are out of date.
-const codeVersion = 4
+const codeVersion = 5
 
 // maxIdentityLength is the longest identifying value kept, so no large or
 // structured value slips through.
@@ -50,9 +54,10 @@ func (r Rules) Fingerprint() string {
 // state holds only the fields extraction reads. Attribute values stay raw
 // bytes, and only allowlisted ones are ever decoded.
 type state struct {
-	Version           *int       `json:"version"`
-	EncryptionVersion string     `json:"encryption_version"`
-	Resources         []resource `json:"resources"`
+	Version           *int              `json:"version"`
+	EncryptionVersion string            `json:"encryption_version"`
+	Resources         []resource        `json:"resources"`
+	Outputs           map[string]output `json:"outputs"`
 }
 
 type resource struct {
@@ -119,8 +124,12 @@ func Extract(body []byte, rules Rules) store.Inventory {
 			for _, to := range i.Dependencies {
 				pending = append(pending, store.Dependency{From: in.Address, FromResource: in.Resource, To: to})
 			}
+			if r.Mode == "data" && r.Type == "terraform_remote_state" {
+				inv.StateLinks = append(inv.StateLinks, stateLink(in, i))
+			}
 		}
 	}
+	inv.Outputs = outputsOf(s.Outputs)
 	modules := map[string]string{} // from Resource to its module path
 	for _, in := range inv.Instances {
 		modules[in.Resource] = in.Module
@@ -331,4 +340,70 @@ func sensitiveNames(raw json.RawMessage) (map[string]bool, bool) {
 		names[name] = true
 	}
 	return names, true
+}
+
+// output holds what extraction reads of an output. Its value is never
+// decoded.
+type output struct {
+	Type      json.RawMessage `json:"type"`
+	Sensitive bool            `json:"sensitive"`
+}
+
+// outputsOf lists outputs by name, with their type and sensitive flag.
+func outputsOf(outputs map[string]output) []store.Output {
+	var out []store.Output
+	for _, name := range slices.Sorted(maps.Keys(outputs)) {
+		o := outputs[name]
+		var typ bytes.Buffer
+		if json.Compact(&typ, o.Type) != nil {
+			typ.Reset()
+		}
+		out = append(out, store.Output{Name: name, Type: typ.String(), Sensitive: o.Sensitive})
+	}
+	return out
+}
+
+// stateLink records which backend a terraform_remote_state data source reads,
+// and, for a snowstate address, which state. The configuration can hold a
+// backend password, which state doesn't mark sensitive, so only its address
+// is decoded, and only the state key is kept.
+func stateLink(in store.Instance, i instance) store.StateLink {
+	link := store.StateLink{From: in.Address, FromResource: in.Resource}
+	// As for identifying attributes, markings that can't be read keep nothing.
+	sensitive, ok := sensitiveNames(i.SensitiveAttributes)
+	if !ok || sensitive["backend"] {
+		return link
+	}
+	var backend string
+	if json.Unmarshal(i.Attributes["backend"], &backend) != nil {
+		return link
+	}
+	link.Backend = backend
+	if backend != "http" || sensitive["config"] {
+		return link
+	}
+	var config struct {
+		Value struct {
+			Address string `json:"address"`
+		} `json:"value"`
+	}
+	if json.Unmarshal(i.Attributes["config"], &config) == nil {
+		link.TargetKey = stateKeyFromAddress(config.Value.Address)
+	}
+	return link
+}
+
+// stateKeyFromAddress returns the state key in a snowstate http backend
+// address, which ends /v1/states/<key>, or "" for any other address.
+func stateKeyFromAddress(address string) string {
+	u, err := url.Parse(address)
+	if err != nil {
+		return ""
+	}
+	_, key, found := strings.Cut(u.EscapedPath(), "/v1/states/")
+	key = strings.TrimSuffix(key, "/")
+	if !found || keys.Validate(key) != nil {
+		return ""
+	}
+	return key
 }

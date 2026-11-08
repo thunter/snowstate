@@ -35,6 +35,10 @@ _Avoid_: Object, item
 A recorded link from an Instance to a Resource it relies on, which makes a state's contents a graph.
 _Avoid_: Relationship, edge (in prose)
 
+**State link**:
+One state reading another's outputs, through Terraform's `terraform_remote_state`.
+_Avoid_: Remote state, cross-stack reference
+
 **Provenance**:
 Where a state version came from: the repository, commit and run that wrote it, when they are known.
 _Avoid_: Origin, lineage (Terraform already uses lineage for something else)

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Inventory records outputs, with their type and sensitive flag but never a value, and which states read which through
+  `terraform_remote_state`. `CURRENT_OUTPUTS` and `CURRENT_STATE_LINKS` list them, and the graph views show them as
+  output nodes and `reads state` edges.
 - Inventory keeps allowlisted identifying attributes, such as `name` and `arn`, on Instances and graph nodes, as
   `IDENTIFYING_ATTRIBUTES`, and never anything the state marks sensitive. `inventory.enabled` and `inventory.identity_attributes` configure it.
 - Inventory now records Dependencies and modules. `GRAPH_NODES` and `GRAPH_EDGES` describe each state as a graph, at

@@ -698,7 +698,7 @@ func (s *Store) DeleteVersions(ctx context.Context, key string, ids []string) er
 		}
 		in := " WHERE STATE_KEY = ? AND VERSION_ID IN (" + strings.TrimSuffix(strings.Repeat("?,", n), ",") + ")"
 		// Inventory goes with its version (§6.2.1).
-		for _, table := range []string{"STATE_INSTANCES", "STATE_DEPENDENCIES", "STATE_MODULES", "STATE_VERSIONS"} {
+		for _, table := range []string{"STATE_INSTANCES", "STATE_DEPENDENCIES", "STATE_MODULES", "STATE_OUTPUTS", "STATE_LINKS", "STATE_VERSIONS"} {
 			if _, err := s.exec(ctx, s.db, "gc_versions", "DELETE FROM "+s.dataTable(key, table)+in, args...); err != nil {
 				return classify(err)
 			}

@@ -82,7 +82,7 @@ func TestTheConfiguredAllowlistIsUsed(t *testing.T) {
 	saved, err := st.GetVersion(ctx, testKey, v.ID)
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{"id": "vpc-1"}, saved.Inventory.Instances[0].Identifying)
-	assert.Equal(t, `4:["id"]`, saved.Inventory.Rules)
+	assert.Equal(t, `5:["id"]`, saved.Inventory.Rules)
 }
 
 func TestSwitchingInventoryOffSavesVersionsAsBefore(t *testing.T) {

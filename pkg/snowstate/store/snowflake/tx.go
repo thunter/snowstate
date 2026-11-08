@@ -140,6 +140,14 @@ func (t *txn) insertInventory(ctx context.Context, v *store.Version) error {
 	for n, m := range inv.Modules {
 		modules[n] = []any{v.ID, v.Key, m.Path, nullStr(m.Parent), m.Name}
 	}
+	outputs := make([][]any, len(inv.Outputs))
+	for n, o := range inv.Outputs {
+		outputs[n] = []any{v.ID, v.Key, o.Name, nullStr(o.Type), o.Sensitive}
+	}
+	links := make([][]any, len(inv.StateLinks))
+	for n, l := range inv.StateLinks {
+		links[n] = []any{v.ID, v.Key, l.From, l.FromResource, nullStr(l.Backend), nullStr(l.TargetKey)}
+	}
 	for _, table := range []struct {
 		name, columns string
 		rows          [][]any
@@ -148,6 +156,8 @@ func (t *txn) insertInventory(ctx context.Context, v *store.Version) error {
 			" RESOURCE_NAME, MODULE, PROVIDER, INDEX_KEY, STATUS, DEPOSED, IDENTIFYING_ATTRIBUTES", instances},
 		{"STATE_DEPENDENCIES", "VERSION_ID, STATE_KEY, FROM_ADDRESS, FROM_RESOURCE, TO_ADDRESS, TO_RESOURCE", deps},
 		{"STATE_MODULES", "VERSION_ID, STATE_KEY, PATH, PARENT, NAME", modules},
+		{"STATE_OUTPUTS", "VERSION_ID, STATE_KEY, NAME, TYPE, SENSITIVE", outputs},
+		{"STATE_LINKS", "VERSION_ID, STATE_KEY, FROM_ADDRESS, FROM_RESOURCE, BACKEND, TARGET_KEY", links},
 	} {
 		if err := t.insertRows(ctx, t.s.dataTable(v.Key, table.name), table.columns, table.rows); err != nil {
 			return err

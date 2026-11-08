@@ -206,11 +206,11 @@ func TestATargetWithOnlyADeposedObjectStillExists(t *testing.T) {
 }
 
 func TestRulesFingerprintFollowsTheCodeAndTheAllowlist(t *testing.T) {
-	assert.Equal(t, `4:["arn","fully_qualified_name","name","self_link"]`, DefaultRules().Fingerprint())
+	assert.Equal(t, `5:["arn","fully_qualified_name","name","self_link"]`, DefaultRules().Fingerprint())
 	assert.Equal(t, DefaultRules().Fingerprint(),
 		Rules{IdentityAttributes: []string{"self_link", "name", "arn", "fully_qualified_name"}}.Fingerprint(), "order doesn't matter")
-	assert.Equal(t, `4:[]`, Rules{}.Fingerprint())
-	assert.Equal(t, `4:["id","name"]`, Rules{IdentityAttributes: []string{"name", "id", "name"}}.Fingerprint())
+	assert.Equal(t, `5:[]`, Rules{}.Fingerprint())
+	assert.Equal(t, `5:["id","name"]`, Rules{IdentityAttributes: []string{"name", "id", "name"}}.Fingerprint())
 	assert.NotEqual(t, Rules{IdentityAttributes: []string{"a,b"}}.Fingerprint(), Rules{IdentityAttributes: []string{"a", "b"}}.Fingerprint(),
 		"different lists must never share a fingerprint")
 }
@@ -323,6 +323,83 @@ func TestRealSensitiveStatesLeakNothing(t *testing.T) {
 			require.NoError(t, err)
 			assert.NotContains(t, string(out), "SECRET", "an allowlist naming every attribute still keeps nothing sensitive")
 			assert.Contains(t, inv.Instances[0].Identifying, "id", "non-sensitive values are still kept")
+		})
+	}
+}
+
+// TestOutputsAndLinksFromRealStates uses states real Terraform and OpenTofu
+// wrote while reading another state from a snowstate server over the http
+// backend, with a username and password in the config, and a local one.
+func TestOutputsAndLinksFromRealStates(t *testing.T) {
+	for _, tool := range []string{"terraform", "tofu"} {
+		t.Run(tool, func(t *testing.T) {
+			body, err := os.ReadFile("testdata/remote-" + tool + ".json")
+			require.NoError(t, err)
+
+			inv := Extract(body, DefaultRules())
+
+			assert.Equal(t, []store.Output{
+				{Name: "db_password", Type: `"string"`, Sensitive: true},
+				{Name: "endpoints", Type: `["tuple",["string","string"]]`},
+			}, inv.Outputs)
+			assert.Equal(t, []store.StateLink{
+				{From: "data.terraform_remote_state.legacy", FromResource: "data.terraform_remote_state.legacy", Backend: "local"},
+				{From: "data.terraform_remote_state.net", FromResource: "data.terraform_remote_state.net", Backend: "http",
+					TargetKey: "platform/net-" + tool + "/prod"},
+			}, inv.StateLinks)
+
+			everything := Extract(body, Rules{IdentityAttributes: []string{"config", "password", "address", "outputs", "backend"}})
+			out, err := json.Marshal(everything)
+			require.NoError(t, err)
+			assert.NotContains(t, string(out), "SECRET", "no output value or backend password, whatever the allowlist")
+			assert.NotContains(t, string(out), "127.0.0.1", "the address itself isn't kept, only the state key")
+		})
+	}
+}
+
+func TestStateKeysFromBackendAddresses(t *testing.T) {
+	tests := []struct{ address, want string }{
+		{"https://snowstate.example.com/v1/states/platform/net/prod", "platform/net/prod"},
+		{"https://user:pw@snowstate.example.com/v1/states/platform/net/prod?x=1", "platform/net/prod"},
+		{"https://snowstate.example.com/base/v1/states/a/b/", "a/b"},
+		{"https://snowstate.example.com/v1/states/a%2Fb/c", ""},
+		{"https://example.com/terraform/state/prod", ""},
+		{"https://snowstate.example.com/v1/states/../../etc", ""},
+		{"not a url %%", ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.address, func(t *testing.T) {
+			assert.Equal(t, tc.want, stateKeyFromAddress(tc.address))
+		})
+	}
+}
+
+func TestALinkWithSensitiveConfigKeepsOnlyTheBackend(t *testing.T) {
+	body := []byte(`{"version":4,"serial":1,"lineage":"l","resources":[{"mode":"data","type":"terraform_remote_state","name":"net",
+		"provider":"p","instances":[{"attributes":{"backend":"http","config":{"value":{"address":"https://s/v1/states/a/b"}}},
+		"sensitive_attributes":[[{"type":"get_attr","value":"config"}]]}]}]}`)
+
+	inv := Extract(body, DefaultRules())
+
+	assert.Equal(t, []store.StateLink{{From: "data.terraform_remote_state.net", FromResource: "data.terraform_remote_state.net", Backend: "http"}},
+		inv.StateLinks)
+}
+
+func TestALinkKeepsNothingWhenTheBackendCantBeTrusted(t *testing.T) {
+	tests := []struct{ name, sensitive string }{
+		{"backend marked sensitive", `[[{"type":"get_attr","value":"backend"}]]`},
+		{"markings unreadable", `"surprise"`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			body := []byte(`{"version":4,"serial":1,"lineage":"l","resources":[{"mode":"data","type":"terraform_remote_state","name":"net",
+				"provider":"p","instances":[{"attributes":{"backend":"http","config":{"value":{"address":"https://s/v1/states/a/b"}}},
+				"sensitive_attributes":` + tc.sensitive + `}]}]}`)
+
+			inv := Extract(body, DefaultRules())
+
+			assert.Equal(t, []store.StateLink{{From: "data.terraform_remote_state.net", FromResource: "data.terraform_remote_state.net"}},
+				inv.StateLinks)
 		})
 	}
 }
