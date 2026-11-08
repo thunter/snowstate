@@ -128,6 +128,14 @@ func (s *Store) Migrate(ctx context.Context, dryRun bool) (*MigrateResult, error
 				return nil, err
 			}
 		}
+		if dryRun {
+			return res, nil
+		}
+		// A project's views may have changed, and an upgraded Install's
+		// projects already exist, so no project create would rebuild these.
+		if err := s.regenerateViews(ctx); err != nil {
+			return nil, err
+		}
 		return res, nil
 	}
 	if err := s.applyDir(ctx, "migrations", s.opts.Schema, s.opts.Schema, dryRun, res); err != nil {

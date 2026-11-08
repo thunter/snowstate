@@ -450,7 +450,7 @@ Every time a state version is written, snowstate extracts its **Inventory**: a s
 
 **Storage.** A new schema migration adds ordinary tables, not hybrid tables, per version for Instances, Dependencies, module instances and outputs. They are for reading, not locking, and mixing them with the hybrid `LOCKS` table in one transaction is already how every version is written. It also adds columns on `STATE_VERSIONS`: Provenance (source, repository URL, commit, ref, uncommitted-changes flag, run link, module path) and extraction status, reason, rules version and row count. `gc` removes a version's Inventory with the version. `inventory.enabled`, on by default, switches extraction off.
 
-**Views.** Views of the current version for Resources, Instances, Dependencies, outputs and links between states, and `STATE_RESOURCES` as above. The reader role sees views only. In `schema_per_project` tenancy the tables and views live in each project's schema, and the views are also combined across projects in `CONTROL`, as `STATE_RESOURCES` is today.
+**Views.** Views of the current version for Resources, Instances, Dependencies, outputs and links between states, and `STATE_RESOURCES` as above. The reader role sees views only. In `schema_per_project` tenancy the tables and views live in each project's schema, and every view is also combined across projects in `CONTROL`, where links to states in other projects resolve. `migrate` and `project create` rebuild the combined views, and the reader role is granted `CONTROL`'s views by hand, as the operator guide describes (D93).
 
 **Graph views.** `GRAPH_NODES` and `GRAPH_EDGES` are the only contract a visualisation depends on:
 

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- In `schema_per_project` tenancy, every Inventory and graph view is combined across projects in `CONTROL`, and links
+  between states in different projects resolve there. `migrate` now rebuilds the combined views too.
+- The operator guide describes the Inventory: what is and isn't captured, its settings, `inventory rebuild` and the
+  views, with the grants that let the reader role reach `CONTROL`.
 - `snowstate inventory rebuild [--prefix p] [--all-versions]` builds Inventory for versions written before it existed,
   or after a rules change, and skips versions already built with the current rules. Run it as the admin role.
 - `state restore` copies the restored version's Inventory as stored, without parsing the state again, and records

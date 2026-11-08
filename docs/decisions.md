@@ -611,9 +611,10 @@ Updating the version's row first takes its lock, so a second rebuild of the same
 first one's rows, rather than both adding theirs. A run stopped partway leaves every version either as it was or fully
 rebuilt, and the next run picks up where it stopped. A version that can't be loaded, such as one whose stage blob is
 missing, is counted as failed and the run carries on, ending with an error that names each one; a refusal from
-Snowflake stops it at once, since every other version would be refused too. Only the admin role has UPDATE on
-`STATE_VERSIONS` and DELETE on the Inventory tables, and the write role has neither (D85), so a rebuild with that role
-fails with a hint naming the admin role. A role that can't see the tables at all gets Snowflake's "does not exist or
+Snowflake stops it at once, since every other version would be refused too. In `schema_per_project`, project roles have
+neither UPDATE on `STATE_VERSIONS` nor DELETE on the Inventory tables (D85), so a rebuild with one fails with a hint
+naming the admin role. In a default Install the runtime role `<DB>_SVC` has DML on every table, so a rebuild would work
+as it too; the CLI runs it with the admin profile all the same, and the docs name `<DB>_ADMIN`. A role that can't see the tables at all gets Snowflake's "does not exist or
 not authorized", which also means a wrong database or schema, so like `migrate` it gets no hint. A version is up to
 date when its stored fingerprint equals the current rules', including one stored as skipped: a version's body never
 changes and extraction is deterministic, so reading an encrypted state again on every run would only give the same
@@ -623,3 +624,21 @@ states are left out, since `gc` will remove them. The rebuild refuses while `inv
 appear to succeed while building nothing. One `INVENTORY_REBUILD` audit row records the options, the counts and any
 error. The real-Snowflake test proves the rebuild, and a unit test proves the hint against Snowflake's "insufficient
 privileges" error; a refusal on a real lesser role is left to the reader-role checks in #26.
+
+**D93. Combined Inventory views re-resolve links, are rebuilt by `migrate`, and the reader is granted them by hand.** In
+`schema_per_project`, `CONTROL` has every Inventory and graph view combined across project schemas with `UNION ALL`,
+as `STATE_RESOURCES` was. Each project decides whether a link's target is in the graph from its own `GRAPH_STATES`, so
+a link to a state in another project is dangling there; the combined `CURRENT_STATE_LINKS` and graph views resolve it
+again against the combined `GRAPH_STATES`. In the graph views that drops the reader's `missing` placeholder, known by
+having no parent, and points the `reads state` edge at the real state's node. The project views keep their own
+answer, because a project role sees only its own schema. `project create` rebuilt the combined view before, but an
+Install upgraded to Inventory already has its projects, so `migrate` now rebuilds the combined views too. They use
+`COPY GRANTS`. The Foundation's future grant to `<DB>_READER` covers `BACKEND` only and `schema_per_project` isn't in
+the Foundation yet, so the operator guide gives the grants on `CONTROL`. The real-Snowflake tests prove a role with only
+the reader's grants reads every view, in a default schema and through `CONTROL`, and no table or stage. They create
+that role themselves and skip when `SNOWSTATE_IT_ROLE` can't. Views run with their owner's rights, which is
+why the reader reaches project data through `CONTROL` without any grant on a project schema. The real-Terraform check keeps its secret
+in `terraform_data`, whose values are typed objects that no allowlist would keep, so it proves nothing reaches the
+views by any path; that a sensitive marking wins over the allowlist is proven by the extraction tests on fixtures real
+Terraform and OpenTofu wrote, since showing it end to end would need a provider download. `migrate --dry-run` reports
+migrations only, not the combined views it would rebuild.
