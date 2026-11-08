@@ -502,6 +502,8 @@ snowstate state pull platform/network/prod | jq '.resources | length'
 Makes a **new** version with the bytes of an old one, so history is never rewritten. If those bytes are already current,
 nothing changes and the current version is reported. It also restores a soft-deleted state.
 
+The restored version carries the source version's Inventory as stored, and its Provenance is `restore`.
+
 It refuses while a lock is held, unless you pass `--force`. The restored state keeps the old serial, so Terraform rejects
 any saved plan made in between.
 

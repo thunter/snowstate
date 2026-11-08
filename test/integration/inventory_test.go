@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/thunter/snowstate/pkg/snowstate/ids"
+	"github.com/thunter/snowstate/pkg/snowstate/inventory"
 	"github.com/thunter/snowstate/pkg/snowstate/service"
 	"github.com/thunter/snowstate/pkg/snowstate/store"
 )
@@ -169,7 +170,8 @@ func TestGCRemovesInventoryWithItsVersion(t *testing.T) {
 	for serial := 1; serial <= 3; serial++ {
 		withGraph := fmt.Sprintf(`{"version":4,"serial":%d,"lineage":"l","resources":[
 			{"module":"module.m","mode":"managed","type":"t","name":"a","provider":"p","instances":[{"dependencies":["module.m.t.b"]}]},
-			{"module":"module.m","mode":"managed","type":"t","name":"b","provider":"p","instances":[{}]}],
+			{"module":"module.m","mode":"managed","type":"t","name":"b","provider":"p","instances":[{}]},
+			{"mode":"data","type":"terraform_remote_state","name":"net","provider":"p","instances":[{"attributes":{"backend":"s3"}}]}],
 			"outputs":{"o":{"value":"v","type":"string"}}}`, serial)
 		_, err := s.Put(ctx, alice, k, "", []byte(withGraph), nil)
 		require.NoError(t, err)
@@ -180,7 +182,7 @@ func TestGCRemovesInventoryWithItsVersion(t *testing.T) {
 	var versions int
 	require.NoError(t, admin.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+inSchema("STATE_VERSIONS")+" WHERE STATE_KEY = ?", k).Scan(&versions))
 	assert.Equal(t, 1, versions)
-	for _, table := range []string{"STATE_INSTANCES", "STATE_DEPENDENCIES", "STATE_MODULES", "STATE_OUTPUTS"} {
+	for _, table := range []string{"STATE_INSTANCES", "STATE_DEPENDENCIES", "STATE_MODULES", "STATE_OUTPUTS", "STATE_LINKS"} {
 		var kept int
 		require.NoError(t, admin.QueryRowContext(ctx, "SELECT COUNT(DISTINCT VERSION_ID) FROM "+inSchema(table)+" WHERE STATE_KEY = ?", k).Scan(&kept))
 		assert.Equal(t, 1, kept, "no %s rows are left for removed versions", table)
@@ -209,4 +211,56 @@ func TestProvenanceIsReadableThroughItsView(t *testing.T) {
 	var versions int
 	require.NoError(t, admin.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+inSchema("VERSION_PROVENANCE")+" WHERE STATE_KEY = ?", k).Scan(&versions))
 	assert.Equal(t, 2, versions, "every version, not just the current one")
+}
+
+// TestARestoreCopiesInventoryOnSnowflake restores a version under different
+// rules and checks its Inventory is the source's, not one built again.
+func TestARestoreCopiesInventoryOnSnowflake(t *testing.T) {
+	ctx := context.Background()
+	st := newStore(t)
+	s := newService(t, st)
+	k := key(t)
+	first := []byte(`{"version":4,"serial":1,"lineage":"l","resources":[
+		{"mode":"managed","type":"t","name":"a","provider":"p","instances":[{"attributes":{"id":"a-1","name":"a-name"},"dependencies":["t.b"]}]},
+		{"mode":"managed","type":"t","name":"b","provider":"p","instances":[{}]},
+		{"module":"module.m","mode":"data","type":"terraform_remote_state","name":"net","provider":"p","instances":[{"attributes":{
+			"backend":"http","config":{"value":{"address":"https://snowstate.example/v1/states/team/net"},"type":["object",{"address":"string"}]}}}]}],
+		"outputs":{"o":{"value":"v","type":"string"}}}`)
+	v1, err := s.Put(ctx, alice, k, "", first, nil)
+	require.NoError(t, err)
+	_, err = s.Put(ctx, alice, k, "", body(2), nil)
+	require.NoError(t, err)
+
+	rules := inventory.Rules{IdentityAttributes: []string{"id"}}
+	later := newService(t, st, func(o *service.Options) { o.InventoryRules = &rules })
+	restored, err := later.Restore(ctx, alice, k, v1.ID, false)
+	require.NoError(t, err)
+
+	header := func(id string) (status, fingerprint string, rows int) {
+		require.NoError(t, admin.QueryRowContext(ctx, "SELECT INVENTORY_STATUS, INVENTORY_RULES, INVENTORY_ROWS FROM "+inSchema("STATE_VERSIONS")+
+			" WHERE VERSION_ID = ?", id).Scan(&status, &fingerprint, &rows))
+		return
+	}
+	status, fingerprint, rows := header(restored.ID)
+	assert.Equal(t, store.InventoryExtracted, status)
+	assert.Equal(t, `5:["arn","fully_qualified_name","name","self_link"]`, fingerprint)
+	_, _, sourceRows := header(v1.ID)
+	assert.Equal(t, sourceRows, rows)
+
+	var identity string
+	require.NoError(t, admin.QueryRowContext(ctx, "SELECT IDENTIFYING_ATTRIBUTES FROM "+inSchema("CURRENT_INSTANCES")+
+		" WHERE STATE_KEY = ? AND ADDRESS = 't.a'", k).Scan(&identity))
+	assert.JSONEq(t, `{"name":"a-name"}`, identity)
+	for _, table := range []string{"STATE_INSTANCES", "STATE_DEPENDENCIES", "STATE_MODULES", "STATE_OUTPUTS", "STATE_LINKS"} {
+		var copied, source int
+		require.NoError(t, admin.QueryRowContext(ctx, "SELECT COUNT(CASE WHEN VERSION_ID = ? THEN 1 END), COUNT(CASE WHEN VERSION_ID = ? THEN 1 END) FROM "+inSchema(table)+
+			" WHERE STATE_KEY = ?", restored.ID, v1.ID, k).Scan(&copied, &source))
+		assert.Positive(t, source, table)
+		assert.Equal(t, source, copied, table)
+	}
+
+	var source, by, from string
+	require.NoError(t, admin.QueryRowContext(ctx, "SELECT PROVENANCE_SOURCE, CREATED_BY, RESTORED_FROM FROM "+inSchema("VERSION_PROVENANCE")+
+		" WHERE STATE_KEY = ? AND IS_CURRENT", k).Scan(&source, &by, &from))
+	assert.Equal(t, []string{store.ProvenanceRestore, alice.Name, v1.ID}, []string{source, by, from})
 }

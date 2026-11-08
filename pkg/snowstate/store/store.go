@@ -159,6 +159,10 @@ type Version struct {
 	// Inventory describes what the version manages. Nil means it was never
 	// extracted, as for versions written before Inventory existed.
 	Inventory *Inventory
+	// InventoryFrom names a version of the same state whose Inventory the
+	// store copies, in the same transaction. A restore uses it so the body is
+	// not parsed again. When it is set, Inventory is ignored.
+	InventoryFrom string
 	// Provenance is where the version came from, when known.
 	Provenance *Provenance
 }
@@ -167,12 +171,13 @@ type Version struct {
 const (
 	ProvenanceGitHubActions = "github-actions"
 	ProvenanceGit           = "git"
+	ProvenanceRestore       = "restore" // the operator and source are the version's CreatedBy and RestoredFrom
 )
 
 // Provenance is where a state version came from: the repository, commit and
 // run that wrote it. It never holds a credential.
 type Provenance struct {
-	Source        string // github-actions or git
+	Source        string // github-actions, git or restore
 	RepositoryURL string // with any credential removed
 	Commit        string
 	Ref           string

@@ -143,8 +143,8 @@ func (s *Service) Restore(ctx context.Context, p Principal, key, id string, forc
 	v := &store.Version{
 		ID: ids.V7(), Key: key, Serial: old.Serial, Lineage: old.Lineage, TFVersion: old.TFVersion,
 		MD5: old.MD5, SizeBytes: old.SizeBytes, CreatedBy: p.Name, RestoredFrom: old.ID,
+		InventoryFrom: old.ID, Provenance: &store.Provenance{Source: store.ProvenanceRestore},
 	}
-	v.Inventory = s.extract(blob.Body)
 	if lock != nil && force {
 		v.LockID = lock.LockID
 	}

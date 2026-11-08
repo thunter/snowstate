@@ -214,6 +214,17 @@ func (t *tx) InsertVersion(_ context.Context, v *store.Version) error {
 	if cp.CreatedAt.IsZero() {
 		cp.CreatedAt = time.Now().UTC()
 	}
+	if cp.InventoryFrom != "" {
+		src, ok := t.s.data.Versions[cp.InventoryFrom]
+		if !ok || src.Key != cp.Key {
+			return store.ErrNotFound
+		}
+		cp.Inventory, cp.InventoryFrom = nil, ""
+		if src.Inventory != nil {
+			inv := *src.Inventory
+			cp.Inventory = &inv
+		}
+	}
 	t.s.data.Versions[v.ID] = cp
 	t.undo = append(t.undo, func() { delete(t.s.data.Versions, v.ID) })
 	return nil

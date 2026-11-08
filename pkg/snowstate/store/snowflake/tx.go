@@ -104,21 +104,69 @@ func (t *txn) InsertVersion(ctx context.Context, v *store.Version) error {
 			uncommitted = sql.NullBool{Bool: *p.Uncommitted, Valid: true}
 		}
 	}
-	_, err := t.s.exec(ctx, t.tx, "version_insert",
-		"INSERT INTO "+t.s.dataTable(v.Key, "STATE_VERSIONS")+
-			" (VERSION_ID, STATE_KEY, SERIAL, LINEAGE, TF_VERSION, STATE_MD5, SIZE_BYTES, STORAGE,"+
-			" CONTENT_ZLIB, STAGE_PATH, LOCK_ID, CREATED_BY, RESTORED_FROM,"+
-			" INVENTORY_STATUS, INVENTORY_REASON, INVENTORY_RULES, INVENTORY_ROWS,"+
-			" PROVENANCE_SOURCE, REPOSITORY_URL, COMMIT_SHA, GIT_REF, UNCOMMITTED_CHANGES, RUN_URL, MODULE_PATH)"+
-			" VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-		v.ID, v.Key, v.Serial, v.Lineage, nullStr(v.TFVersion), v.MD5, v.SizeBytes, v.Storage,
+	columns := "VERSION_ID, STATE_KEY, SERIAL, LINEAGE, TF_VERSION, STATE_MD5, SIZE_BYTES, STORAGE," +
+		" CONTENT_ZLIB, STAGE_PATH, LOCK_ID, CREATED_BY, RESTORED_FROM," +
+		" INVENTORY_STATUS, INVENTORY_REASON, INVENTORY_RULES, INVENTORY_ROWS," +
+		" PROVENANCE_SOURCE, REPOSITORY_URL, COMMIT_SHA, GIT_REF, UNCOMMITTED_CHANGES, RUN_URL, MODULE_PATH"
+	args := []any{v.ID, v.Key, v.Serial, v.Lineage, nullStr(v.TFVersion), v.MD5, v.SizeBytes, v.Storage,
 		sf.DataTypeBinary, v.Content,
-		nullStr(v.StagePath), nullStr(v.LockID), nullStr(v.CreatedBy), nullStr(v.RestoredFrom),
-		status, reason, rules, rows, source, repositoryURL, commit, ref, uncommitted, runURL, modulePath)
+		nullStr(v.StagePath), nullStr(v.LockID), nullStr(v.CreatedBy), nullStr(v.RestoredFrom)}
+	provenance := []any{source, repositoryURL, commit, ref, uncommitted, runURL, modulePath}
+	table := t.s.dataTable(v.Key, "STATE_VERSIONS")
+	if v.InventoryFrom != "" {
+		// The Inventory columns come from the source version's row (D91).
+		res, err := t.s.exec(ctx, t.tx, "version_insert_copy",
+			"INSERT INTO "+table+" ("+columns+") SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"+
+				" s.INVENTORY_STATUS, s.INVENTORY_REASON, s.INVENTORY_RULES, s.INVENTORY_ROWS, ?, ?, ?, ?, ?, ?, ?"+
+				" FROM "+table+" s WHERE s.VERSION_ID = ? AND s.STATE_KEY = ?",
+			append(append(args, provenance...), v.InventoryFrom, v.Key)...)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return store.ErrNotFound // the source version is gone
+		}
+		return t.copyInventory(ctx, v)
+	}
+	_, err := t.s.exec(ctx, t.tx, "version_insert",
+		"INSERT INTO "+table+" ("+columns+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		append(append(args, status, reason, rules, rows), provenance...)...)
 	if err != nil || v.Inventory == nil {
 		return err
 	}
 	return t.insertInventory(ctx, v)
+}
+
+// inventoryTable is a table holding a version's Inventory rows, with its
+// columns after VERSION_ID.
+type inventoryTable struct{ name, columns string }
+
+var (
+	instancesTable = inventoryTable{"STATE_INSTANCES", "STATE_KEY, ADDRESS, RESOURCE_ADDRESS, CONFIG_ADDRESS, MODE," +
+		" RESOURCE_TYPE, RESOURCE_NAME, MODULE, PROVIDER, INDEX_KEY, STATUS, DEPOSED, IDENTIFYING_ATTRIBUTES"}
+	dependenciesTable = inventoryTable{"STATE_DEPENDENCIES", "STATE_KEY, FROM_ADDRESS, FROM_RESOURCE, TO_ADDRESS, TO_RESOURCE"}
+	modulesTable      = inventoryTable{"STATE_MODULES", "STATE_KEY, PATH, PARENT, NAME"}
+	outputsTable      = inventoryTable{"STATE_OUTPUTS", "STATE_KEY, NAME, TYPE, SENSITIVE"}
+	linksTable        = inventoryTable{"STATE_LINKS", "STATE_KEY, FROM_ADDRESS, FROM_RESOURCE, BACKEND, TARGET_KEY"}
+	inventoryTables   = []inventoryTable{instancesTable, dependenciesTable, modulesTable, outputsTable, linksTable}
+)
+
+// copyInventory copies the Inventory rows of v.InventoryFrom to v inside
+// Snowflake, so the rows never leave it and the body is not parsed again.
+func (t *txn) copyInventory(ctx context.Context, v *store.Version) error {
+	for _, table := range inventoryTables {
+		name := t.s.dataTable(v.Key, table.name)
+		if _, err := t.s.exec(ctx, t.tx, "inventory_copy",
+			"INSERT INTO "+name+" (VERSION_ID, "+table.columns+") SELECT ?, "+table.columns+" FROM "+name+
+				" WHERE VERSION_ID = ? AND STATE_KEY = ?", v.ID, v.InventoryFrom, v.Key); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // inventoryBatch keeps each insert well under the driver's array-binding
@@ -159,17 +207,10 @@ func (t *txn) insertInventory(ctx context.Context, v *store.Version) error {
 		links[n] = []any{v.ID, v.Key, l.From, l.FromResource, nullStr(l.Backend), nullStr(l.TargetKey)}
 	}
 	for _, table := range []struct {
-		name, columns string
-		rows          [][]any
-	}{
-		{"STATE_INSTANCES", "VERSION_ID, STATE_KEY, ADDRESS, RESOURCE_ADDRESS, CONFIG_ADDRESS, MODE, RESOURCE_TYPE," +
-			" RESOURCE_NAME, MODULE, PROVIDER, INDEX_KEY, STATUS, DEPOSED, IDENTIFYING_ATTRIBUTES", instances},
-		{"STATE_DEPENDENCIES", "VERSION_ID, STATE_KEY, FROM_ADDRESS, FROM_RESOURCE, TO_ADDRESS, TO_RESOURCE", deps},
-		{"STATE_MODULES", "VERSION_ID, STATE_KEY, PATH, PARENT, NAME", modules},
-		{"STATE_OUTPUTS", "VERSION_ID, STATE_KEY, NAME, TYPE, SENSITIVE", outputs},
-		{"STATE_LINKS", "VERSION_ID, STATE_KEY, FROM_ADDRESS, FROM_RESOURCE, BACKEND, TARGET_KEY", links},
-	} {
-		if err := t.insertRows(ctx, t.s.dataTable(v.Key, table.name), table.columns, table.rows); err != nil {
+		inventoryTable
+		rows [][]any
+	}{{instancesTable, instances}, {dependenciesTable, deps}, {modulesTable, modules}, {outputsTable, outputs}, {linksTable, links}} {
+		if err := t.insertRows(ctx, t.s.dataTable(v.Key, table.name), "VERSION_ID, "+table.columns, table.rows); err != nil {
 			return err
 		}
 	}

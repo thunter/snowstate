@@ -595,4 +595,12 @@ run's repository, commit and ref replace git's, its run link names the attempt, 
 changes are kept only when the checkout is the run's own repository, so a workflow that checks out another repository
 doesn't mix the two. On `pull_request` events GitHub's commit is the merge commit it builds, which is recorded as given.
 All git calls share one five-second limit, run without optional locks so they never block the operator's git, and are
-stopped soon after the limit even if git hangs. Restores record their own Provenance with #24.
+stopped soon after the limit even if git hangs. Restores record their own Provenance (D91).
+
+**D91. A restore copies its source's Inventory, and its Provenance is `restore`.** The restored version's Inventory is
+the source version's, copied by the store in the same transaction (in Snowflake an `INSERT … SELECT`, so the rows never
+leave it) rather than built again from the body. Its rules fingerprint is the source's too, so `inventory rebuild` sees
+exactly which restored versions are out of date; a source with no Inventory gives a restore with none, left for the
+rebuild, and a restore copies the stored Inventory even while `inventory.enabled` is off, since nothing is extracted. The restored version's Provenance has source `restore` and nothing else: the operator is its `CREATED_BY` and
+the source version its `RESTORED_FROM`, both shown in `VERSION_PROVENANCE`. The source's repository and commit are not
+copied, because the restore was not run from that commit; they are one join away through `RESTORED_FROM`.

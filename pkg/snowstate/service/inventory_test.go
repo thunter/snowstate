@@ -49,24 +49,68 @@ func TestAStateThatCantBeExtractedIsStillSaved(t *testing.T) {
 	assert.Equal(t, encrypted, blob.Body)
 }
 
-func TestARestoreCarriesTheRestoredVersionsInventory(t *testing.T) {
+func TestARestoreCopiesTheRestoredVersionsInventory(t *testing.T) {
 	s, st := newSvc(t)
 	ctx := context.Background()
 	first := []byte(`{"version":4,"serial":1,"lineage":"line-1","resources":[{"mode":"managed","type":"aws_vpc","name":"main",
-		"provider":"p","instances":[{"attributes":{}}]}]}`)
+		"provider":"p","instances":[{"attributes":{"id":"vpc-1","name":"main-vpc"}}]}]}`)
 	v1, err := s.Put(ctx, alice, testKey, "", first, nil)
 	require.NoError(t, err)
 	_, err = s.Put(ctx, alice, testKey, "", stateBody(2), nil)
 	require.NoError(t, err)
 
-	restored, err := s.Restore(ctx, alice, testKey, v1.ID, false)
+	// A restore under different rules still carries what the source was built with.
+	rules := inventory.Rules{IdentityAttributes: []string{"id"}}
+	later := New(Options{Store: st, InlineMaxBytes: 8 << 20, InventoryRules: &rules})
+	t.Cleanup(later.Close)
+	restored, err := later.Restore(ctx, alice, testKey, v1.ID, false)
 	require.NoError(t, err)
 
 	saved, err := st.GetVersion(ctx, testKey, restored.ID)
 	require.NoError(t, err)
 	require.NotNil(t, saved.Inventory)
+	assert.Equal(t, `5:["arn","fully_qualified_name","name","self_link"]`, saved.Inventory.Rules)
 	require.Len(t, saved.Inventory.Instances, 1)
 	assert.Equal(t, "aws_vpc.main", saved.Inventory.Instances[0].Address)
+	assert.Equal(t, map[string]string{"name": "main-vpc"}, saved.Inventory.Instances[0].Identifying)
+}
+
+func TestARestoreOfAVersionWithoutInventoryHasNone(t *testing.T) {
+	s, st := newSvc(t, func(o *Options) { o.InventoryDisabled = true })
+	ctx := context.Background()
+	v1, err := s.Put(ctx, alice, testKey, "", stateBody(1), nil)
+	require.NoError(t, err)
+	_, err = s.Put(ctx, alice, testKey, "", stateBody(2), nil)
+	require.NoError(t, err)
+
+	later := New(Options{Store: st, InlineMaxBytes: 8 << 20})
+	t.Cleanup(later.Close)
+	restored, err := later.Restore(ctx, alice, testKey, v1.ID, false)
+	require.NoError(t, err)
+
+	saved, err := st.GetVersion(ctx, testKey, restored.ID)
+	require.NoError(t, err)
+	assert.Nil(t, saved.Inventory, "left for inventory rebuild, not built from the body")
+}
+
+func TestARestoredVersionsProvenanceNamesTheOperatorAndSource(t *testing.T) {
+	ci := &store.Provenance{Source: store.ProvenanceGitHubActions, RepositoryURL: "https://github.com/org/infra", Commit: "abc123"}
+	s, st := newSvc(t, func(o *Options) { o.Provenance = ci })
+	ctx := context.Background()
+	v1, err := s.Put(ctx, alice, testKey, "", stateBody(1), nil)
+	require.NoError(t, err)
+	_, err = s.Put(ctx, alice, testKey, "", stateBody(2), nil)
+	require.NoError(t, err)
+
+	operator := Principal{Name: "carol", Source: "token"}
+	restored, err := s.Restore(ctx, operator, testKey, v1.ID, false)
+	require.NoError(t, err)
+
+	saved, err := st.GetVersion(ctx, testKey, restored.ID)
+	require.NoError(t, err)
+	assert.Equal(t, &store.Provenance{Source: store.ProvenanceRestore}, saved.Provenance)
+	assert.Equal(t, "carol", saved.CreatedBy)
+	assert.Equal(t, v1.ID, saved.RestoredFrom)
 }
 
 func TestTheConfiguredAllowlistIsUsed(t *testing.T) {
