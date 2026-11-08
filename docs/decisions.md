@@ -489,3 +489,29 @@ the Seed role rather than `SECURITYADMIN`, uses `<DB>_` names, gives `<DB>_ADMIN
 of it has been run, which the operator guide says. The `migrate` hint only fires on `003001`, a missing privilege, not
 on `002003`, which Snowflake also uses for a missing object, and it covers an admin role that is short of a grant, such
 as `CREATE HYBRID TABLE` (D64).
+
+## M9: Inventory
+
+**D80. Inventory is extracted when a state is written, in the core, and stored (changes §6.2 in v1.4).**
+`STATE_RESOURCES` parsed every current state body on each query, so anything querying it needed the state, which holds
+secrets, and it silently left out stage-stored states. Extracting in Snowflake with streams, tasks or a dynamic table
+would run a warehouse on a schedule, couldn't handle stage-stored states cleanly, and would put the sensitive-data rules
+in SQL. Extracting in the frontend-neutral core covers every state, keeps the rules in one tested place, and gives a
+future provider frontend the same behaviour. The cost is a little more work on each write.
+
+**D81. Inventory is kept per version, and a failed extraction never blocks a write.** Per version makes history and
+"what changed" queryable, and `gc` keeps its size in step with retention. A state that can't be read, such as one
+OpenTofu has encrypted, is saved as before with extraction marked skipped and a reason, because storing state is the
+backend's main job.
+
+**D82. Only structure and an allowlist of identifying attributes are captured.** §6.2.1 has the rules. Attribute values
+can hold secrets, so the allowlist is short, holds only short strings, and leaves out `id`, which is the most universal
+identifier but is sometimes a credential, such as an AWS access key ID. Anything the state marks sensitive is skipped
+whatever the allowlist says. Output values are never captured, because Terraform's sensitive flag is easy to forget.
+Links between states record only the target's state key, or the backend type for other backends, because a remote
+state's configuration can hold a backend password.
+
+**D83. The visualisation reads only `GRAPH_NODES` and `GRAPH_EDGES`.** The storage tables follow the state's shape, with
+Dependencies running from an Instance to a Resource, which graph libraries can't draw directly. The graph views resolve
+both ends to the same kind of node at two levels, give nodes IDs that hold across versions, and carry parent links for
+grouping. Keeping the visualisation on these two views lets storage change without breaking it.
