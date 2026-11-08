@@ -515,3 +515,21 @@ state's configuration can hold a backend password.
 Dependencies running from an Instance to a Resource, which graph libraries can't draw directly. The graph views resolve
 both ends to the same kind of node at two levels, give nodes IDs that hold across versions, and carry parent links for
 grouping. Keeping the visualisation on these two views lets storage change without breaking it.
+
+**D84. `STATE_RESOURCES` is built from stored Instances, with a fallback, and keeps its grants.** Migration 2 adds
+`STATE_INSTANCES`, `CURRENT_INSTANCES` and Inventory columns on `STATE_VERSIONS`, and replaces `STATE_RESOURCES` with
+`COPY GRANTS`, so a reader grant made on the old view survives. The view keeps its columns. Extracted versions come from
+`STATE_INSTANCES`, which now includes stage-stored states. Any other inline version, not yet extracted or skipped, falls
+back to parsing its body as the view always did, so nothing disappears before `snowstate inventory rebuild`. A Resource
+with no Instances is no longer listed, because the view is built from Instances: it manages nothing. Index keys are kept
+as Terraform writes them in an address, `0` or `"blue"`, so numbers and strings stay distinct, and a deposed object
+keeps its deposed key so it can be told apart from the current one.
+
+**D85. Inventory can never fail a state write.** Text columns in `STATE_INSTANCES` are unbounded, because a long
+`for_each` key or a deep module path would otherwise be rejected and roll back the whole write. A skip reason is a fixed
+message, because the JSON decoder's own error can quote part of the state. Instance rows are written with the version
+insert, which is step 3 in §6.4 rather than a separate step 6, inside the same transaction. Project roles in
+`schema_per_project` get `SELECT, INSERT` on `STATE_INSTANCES`, never `UPDATE` or `DELETE`, so Inventory is append-only
+like the rest of history. `gc` deletes Inventory rows with their versions, and a restore extracts Inventory from the
+restored body. #24 adds Provenance to restores. `inventory.enabled` and the allowlist arrive with #21, and extraction
+runs before the no-op check in §6.4, so an identical write is parsed for nothing.

@@ -156,6 +156,37 @@ type Version struct {
 	CreatedAt    time.Time
 	CreatedBy    string
 	RestoredFrom string
+	// Inventory describes what the version manages. Nil means it was never
+	// extracted, as for versions written before Inventory existed.
+	Inventory *Inventory
+}
+
+// Inventory statuses.
+const (
+	InventoryExtracted = "extracted"
+	InventorySkipped   = "skipped"
+)
+
+// Inventory is the safe-to-share description of what a state version
+// manages (SPEC §6.2.1). It never holds attribute values.
+type Inventory struct {
+	Status       string
+	Reason       string // why extraction was skipped
+	RulesVersion int    // which extraction rules built it
+	Instances    []Instance
+}
+
+// Instance is one real object a Resource manages or reads.
+type Instance struct {
+	Address  string // full instance address, such as module.net.aws_subnet.a["x"]
+	Mode     string // managed or data
+	Type     string
+	Name     string
+	Module   string // module path, empty for the root module
+	Provider string
+	IndexKey string // as Terraform writes it in an address: 0 or "blue"
+	Status   string // empty, tainted or deposed
+	Deposed  string // a deposed object's key, which tells it apart from the current one
 }
 
 // Token is a row in TOKENS. Only the HMAC of the token is ever stored.

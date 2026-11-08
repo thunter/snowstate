@@ -481,16 +481,15 @@ BEGIN
   -- 2. idempotency
   SELECT CURRENT_VERSION_ID, STATE_MD5 FROM STATES WHERE STATE_KEY = ?;
      -> if md5 equal and not deleted: ROLLBACK, audit PUT_NOOP, 200
-  -- 3. insert version
+  -- 3. insert version, then its Inventory rows (§6.2.1), batched
   INSERT INTO STATE_VERSIONS (...) VALUES (...);
+  INSERT INTO STATE_INSTANCES (...) VALUES (...), (...);
   -- 4. move pointer
   MERGE INTO STATES t USING (SELECT ? AS STATE_KEY ...) s ON t.STATE_KEY = s.STATE_KEY
     WHEN MATCHED THEN UPDATE SET CURRENT_VERSION_ID=..., SERIAL=..., ..., DELETED_AT=NULL
     WHEN NOT MATCHED THEN INSERT (...);
   -- 5. audit row
   INSERT INTO AUDIT_LOG (...);
-  -- 6. Inventory rows for the new version (§6.2.1), batched; skipped with a reason if extraction failed
-  INSERT INTO <Inventory tables> (...);
 COMMIT
 ```
 

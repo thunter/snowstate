@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/thunter/snowstate/pkg/snowstate/ids"
+	"github.com/thunter/snowstate/pkg/snowstate/inventory"
 	"github.com/thunter/snowstate/pkg/snowstate/keys"
 	"github.com/thunter/snowstate/pkg/snowstate/store"
 )
@@ -329,6 +330,10 @@ func (s *Service) Put(ctx context.Context, p Principal, key, lockID string, body
 		LockID:    lockID,
 		CreatedBy: p.Name,
 	}
+	// Extraction never fails: an unreadable state is saved with a skipped
+	// Inventory, because storing state comes first (D81).
+	inv := inventory.Extract(body)
+	v.Inventory = &inv
 	if err := s.placeBlob(ctx, v, body); err != nil {
 		return nil, err
 	}

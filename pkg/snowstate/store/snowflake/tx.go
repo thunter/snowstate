@@ -3,6 +3,7 @@ package snowflake
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"time"
 
 	sf "github.com/snowflakedb/gosnowflake/v2"
@@ -87,15 +88,54 @@ func (t *txn) GetState(ctx context.Context, key string) (*store.StateMeta, error
 
 // InsertVersion implements store.Tx.
 func (t *txn) InsertVersion(ctx context.Context, v *store.Version) error {
+	var status, reason sql.NullString
+	var rules, rows sql.NullInt64
+	if inv := v.Inventory; inv != nil {
+		status, reason = nullStr(inv.Status), nullStr(inv.Reason)
+		rules = sql.NullInt64{Int64: int64(inv.RulesVersion), Valid: true}
+		rows = sql.NullInt64{Int64: int64(len(inv.Instances)), Valid: true}
+	}
 	_, err := t.s.exec(ctx, t.tx, "version_insert",
 		"INSERT INTO "+t.s.dataTable(v.Key, "STATE_VERSIONS")+
 			" (VERSION_ID, STATE_KEY, SERIAL, LINEAGE, TF_VERSION, STATE_MD5, SIZE_BYTES, STORAGE,"+
-			" CONTENT_ZLIB, STAGE_PATH, LOCK_ID, CREATED_BY, RESTORED_FROM)"+
-			" VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			" CONTENT_ZLIB, STAGE_PATH, LOCK_ID, CREATED_BY, RESTORED_FROM,"+
+			" INVENTORY_STATUS, INVENTORY_REASON, INVENTORY_RULES, INVENTORY_ROWS)"+
+			" VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 		v.ID, v.Key, v.Serial, v.Lineage, nullStr(v.TFVersion), v.MD5, v.SizeBytes, v.Storage,
 		sf.DataTypeBinary, v.Content,
-		nullStr(v.StagePath), nullStr(v.LockID), nullStr(v.CreatedBy), nullStr(v.RestoredFrom))
-	return err
+		nullStr(v.StagePath), nullStr(v.LockID), nullStr(v.CreatedBy), nullStr(v.RestoredFrom),
+		status, reason, rules, rows)
+	if err != nil || v.Inventory == nil {
+		return err
+	}
+	return t.insertInstances(ctx, v)
+}
+
+// instanceBatch keeps each insert well under the driver's array-binding
+// threshold, so rows are bound inline rather than staged.
+const instanceBatch = 500
+
+// insertInstances writes the version's Instances in batches, in the same
+// transaction as the version (D80).
+func (t *txn) insertInstances(ctx context.Context, v *store.Version) error {
+	all := v.Inventory.Instances
+	for start := 0; start < len(all); start += instanceBatch {
+		batch := all[start:min(start+instanceBatch, len(all))]
+		values := make([]string, 0, len(batch))
+		args := make([]any, 0, len(batch)*11)
+		for _, i := range batch {
+			values = append(values, "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+			args = append(args, v.ID, v.Key, i.Address, i.Mode, i.Type, i.Name,
+				nullStr(i.Module), nullStr(i.Provider), nullStr(i.IndexKey), nullStr(i.Status), nullStr(i.Deposed))
+		}
+		if _, err := t.s.exec(ctx, t.tx, "instances_insert",
+			"INSERT INTO "+t.s.dataTable(v.Key, "STATE_INSTANCES")+
+				" (VERSION_ID, STATE_KEY, ADDRESS, MODE, RESOURCE_TYPE, RESOURCE_NAME, MODULE, PROVIDER, INDEX_KEY, STATUS, DEPOSED)"+
+				" VALUES "+strings.Join(values, ", "), args...); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // PutState implements store.Tx.

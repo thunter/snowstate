@@ -27,7 +27,7 @@ type ProjectRequest struct {
 
 // Grants returns the statements for a role in a project schema (SPEC §5.3,
 // §8.4.1). History stays append-only: no permission set can update or delete
-// STATE_VERSIONS or AUDIT_LOG.
+// STATE_VERSIONS, STATE_INSTANCES or AUDIT_LOG.
 func (s *Store) Grants(schema, role string, perms []string) []string {
 	has := map[string]bool{}
 	for _, p := range perms {
@@ -47,7 +47,7 @@ func (s *Store) Grants(schema, role string, perms []string) []string {
 		grant("INSERT", "TABLE "+qualified("AUDIT_LOG")),
 	}
 	if has["read"] {
-		for _, t := range []string{"STATES", "STATE_VERSIONS", "LOCKS", "AUDIT_LOG"} {
+		for _, t := range []string{"STATES", "STATE_VERSIONS", "STATE_INSTANCES", "LOCKS", "AUDIT_LOG"} {
 			out = append(out, grant("SELECT", "TABLE "+qualified(t)))
 		}
 		out = append(out, grant("READ", "STAGE "+qualified("STATE_BLOBS")))
@@ -59,6 +59,7 @@ func (s *Store) Grants(schema, role string, perms []string) []string {
 		out = append(out,
 			grant("SELECT, INSERT, UPDATE", "TABLE "+qualified("STATES")),
 			grant("SELECT, INSERT", "TABLE "+qualified("STATE_VERSIONS")),
+			grant("SELECT, INSERT", "TABLE "+qualified("STATE_INSTANCES")),
 			grant("READ, WRITE", "STAGE "+qualified("STATE_BLOBS")),
 		)
 	}

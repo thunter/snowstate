@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Every state write now stores its Inventory: each Instance's type, name, mode, module, provider, index key and status,
+  with no attribute values. `CURRENT_INSTANCES` lists them, and `STATE_RESOURCES` now includes large, stage-stored
+  states. A state that can't be read, such as an encrypted one, is still saved, with its Inventory marked skipped.
 - **Fixed a critical mascot regression.** The README's closing emoji read "fox snow", misidentifying Statey as a
   foxsnow, a species not known to exist. They now read ❄️🦊, "snow fox", in the correct order. No state was harmed.
 - Add the Foundation, a Terraform module for an Install's account-level objects, and the Seed that starts it.
