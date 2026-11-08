@@ -127,8 +127,11 @@ type Options struct {
 	InventoryRules *inventory.Rules
 	// InventoryDisabled saves versions with no Inventory at all.
 	InventoryDisabled bool
-	Logger            *slog.Logger
-	Hooks             Hooks
+	// Provenance is recorded on every version this service writes, when the
+	// frontend knows where the code came from.
+	Provenance *store.Provenance
+	Logger     *slog.Logger
+	Hooks      Hooks
 
 	// AcquiredBy overrides ACQUIRED_BY on locks. The CI context uses it.
 	AcquiredBy string
@@ -336,6 +339,7 @@ func (s *Service) Put(ctx context.Context, p Principal, key, lockID string, body
 		CreatedBy: p.Name,
 	}
 	v.Inventory = s.extract(body)
+	v.Provenance = s.opts.Provenance
 	if err := s.placeBlob(ctx, v, body); err != nil {
 		return nil, err
 	}

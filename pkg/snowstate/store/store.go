@@ -159,6 +159,28 @@ type Version struct {
 	// Inventory describes what the version manages. Nil means it was never
 	// extracted, as for versions written before Inventory existed.
 	Inventory *Inventory
+	// Provenance is where the version came from, when known.
+	Provenance *Provenance
+}
+
+// Provenance sources.
+const (
+	ProvenanceGitHubActions = "github-actions"
+	ProvenanceGit           = "git"
+)
+
+// Provenance is where a state version came from: the repository, commit and
+// run that wrote it. It never holds a credential.
+type Provenance struct {
+	Source        string // github-actions or git
+	RepositoryURL string // with any credential removed
+	Commit        string
+	Ref           string
+	// Uncommitted reports changes in the module's directory not yet
+	// committed. Nil means unknown.
+	Uncommitted *bool
+	RunURL      string // the CI run, when there is one
+	ModulePath  string // the module's directory inside the repository, empty at its root
 }
 
 // Inventory statuses.

@@ -95,6 +95,15 @@ func ReadSnapshotLocks(path string) (map[string]store.Lock, error) {
 	return data.Locks, nil
 }
 
+// ReadSnapshotVersions returns the versions in a snapshot file, for tests.
+func ReadSnapshotVersions(path string) (map[string]store.Version, error) {
+	data, err := readSnapshot(path)
+	if err != nil {
+		return nil, err
+	}
+	return data.Versions, nil
+}
+
 func readSnapshot(path string) (*snapshot, error) {
 	raw, err := os.ReadFile(path) //nolint:gosec // a test-only path chosen by the operator
 	if err != nil {

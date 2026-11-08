@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `snowstate exec` records each version's Provenance: the repository, commit, branch, uncommitted changes, module path
+  and, in GitHub Actions, the run link. `VERSION_PROVENANCE` shows it. A credential in the remote URL is never kept.
 - Inventory records outputs, with their type and sensitive flag but never a value, and which states read which through
   `terraform_remote_state`. `CURRENT_OUTPUTS` and `CURRENT_STATE_LINKS` list them, and the graph views show them as
   output nodes and `reads state` edges.

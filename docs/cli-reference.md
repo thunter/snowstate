@@ -90,7 +90,8 @@ unless `SNOWSTATE_ALLOW_TEST_STORE=1` is set, and its data is not durable. Never
 
 ## snowstate serve
 
-Runs the long-lived HTTP backend for Terraform and OpenTofu.
+Runs the long-lived HTTP backend for Terraform and OpenTofu. It records no Provenance, because Terraform's http backend
+can't send it; use `exec` where you need to know which repository and commit wrote a version.
 
 ```text
 snowstate serve [flags]
@@ -144,6 +145,11 @@ tls.cert_file: TLS is required on non-loopback listener "0.0.0.0:8080"
 
 Runs one command with a temporary backend on `127.0.0.1`, then shuts it down. It needs no server, and it uses your own
 Snowflake credentials, so Snowflake grants decide what you can reach. Token scopes do not apply.
+
+It records each version's Provenance, readable in the `VERSION_PROVENANCE` view. In a git checkout that is the `origin`
+remote with any credential removed, the commit, the branch, whether the module's directory has uncommitted changes, and
+the module's path in the repository, following a leading `-chdir=`. In GitHub Actions it adds the run link, and takes the
+repository, commit and ref from the run.
 
 ```text
 snowstate exec [flags] -- <command> [args]

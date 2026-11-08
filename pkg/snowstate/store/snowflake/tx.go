@@ -95,16 +95,26 @@ func (t *txn) InsertVersion(ctx context.Context, v *store.Version) error {
 		status, reason, rules = nullStr(inv.Status), nullStr(inv.Reason), nullStr(inv.Rules)
 		rows = sql.NullInt64{Int64: int64(inv.Rows()), Valid: true}
 	}
+	var source, repositoryURL, commit, ref, runURL, modulePath sql.NullString
+	var uncommitted sql.NullBool
+	if p := v.Provenance; p != nil {
+		source, repositoryURL, commit, ref = nullStr(p.Source), nullStr(p.RepositoryURL), nullStr(p.Commit), nullStr(p.Ref)
+		runURL, modulePath = nullStr(p.RunURL), nullStr(p.ModulePath)
+		if p.Uncommitted != nil {
+			uncommitted = sql.NullBool{Bool: *p.Uncommitted, Valid: true}
+		}
+	}
 	_, err := t.s.exec(ctx, t.tx, "version_insert",
 		"INSERT INTO "+t.s.dataTable(v.Key, "STATE_VERSIONS")+
 			" (VERSION_ID, STATE_KEY, SERIAL, LINEAGE, TF_VERSION, STATE_MD5, SIZE_BYTES, STORAGE,"+
 			" CONTENT_ZLIB, STAGE_PATH, LOCK_ID, CREATED_BY, RESTORED_FROM,"+
-			" INVENTORY_STATUS, INVENTORY_REASON, INVENTORY_RULES, INVENTORY_ROWS)"+
-			" VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			" INVENTORY_STATUS, INVENTORY_REASON, INVENTORY_RULES, INVENTORY_ROWS,"+
+			" PROVENANCE_SOURCE, REPOSITORY_URL, COMMIT_SHA, GIT_REF, UNCOMMITTED_CHANGES, RUN_URL, MODULE_PATH)"+
+			" VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 		v.ID, v.Key, v.Serial, v.Lineage, nullStr(v.TFVersion), v.MD5, v.SizeBytes, v.Storage,
 		sf.DataTypeBinary, v.Content,
 		nullStr(v.StagePath), nullStr(v.LockID), nullStr(v.CreatedBy), nullStr(v.RestoredFrom),
-		status, reason, rules, rows)
+		status, reason, rules, rows, source, repositoryURL, commit, ref, uncommitted, runURL, modulePath)
 	if err != nil || v.Inventory == nil {
 		return err
 	}

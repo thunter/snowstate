@@ -186,3 +186,27 @@ func TestGCRemovesInventoryWithItsVersion(t *testing.T) {
 		assert.Equal(t, 1, kept, "no %s rows are left for removed versions", table)
 	}
 }
+
+func TestProvenanceIsReadableThroughItsView(t *testing.T) {
+	uncommittedTrue := true
+	ctx := context.Background()
+	want := &store.Provenance{Source: store.ProvenanceGitHubActions, RepositoryURL: "https://github.com/org/infra",
+		Commit: "abc123", Ref: "refs/heads/main", Uncommitted: &uncommittedTrue, RunURL: "https://github.com/org/infra/actions/runs/42/attempts/1",
+		ModulePath: "stacks/net"}
+	s := newService(t, newStore(t), func(o *service.Options) { o.Provenance = want })
+	k := key(t)
+	_, err := s.Put(ctx, alice, k, "", body(1), nil)
+	require.NoError(t, err)
+	_, err = s.Put(ctx, alice, k, "", body(2), nil)
+	require.NoError(t, err)
+
+	var source, repo, commit, ref, run, module string
+	var uncommitted bool
+	require.NoError(t, admin.QueryRowContext(ctx, "SELECT PROVENANCE_SOURCE, REPOSITORY_URL, COMMIT_SHA, GIT_REF, UNCOMMITTED_CHANGES, RUN_URL, MODULE_PATH FROM "+
+		inSchema("VERSION_PROVENANCE")+" WHERE STATE_KEY = ? AND IS_CURRENT", k).Scan(&source, &repo, &commit, &ref, &uncommitted, &run, &module))
+	assert.Equal(t, *want, store.Provenance{Source: source, RepositoryURL: repo, Commit: commit, Ref: ref, Uncommitted: &uncommitted, RunURL: run, ModulePath: module})
+
+	var versions int
+	require.NoError(t, admin.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+inSchema("VERSION_PROVENANCE")+" WHERE STATE_KEY = ?", k).Scan(&versions))
+	assert.Equal(t, 2, versions, "every version, not just the current one")
+}

@@ -977,3 +977,46 @@ func TestCheckChangelogScript(t *testing.T) {
 		}
 	}
 }
+
+// The sidecar records where a version came from: the git checkout Terraform
+// ran in, with the module's path even when Terraform is pointed at it with
+// -chdir, and never the credential in the remote URL.
+func TestSidecarRecordsProvenance(t *testing.T) {
+	forEachClient(t, func(t *testing.T, c client) {
+		w := newSidecarWorkdir(t, c, "platform/provenance/prod", "")
+		module := filepath.Join(w.dir, "stacks", "app")
+		require.NoError(t, os.MkdirAll(module, 0o750))
+		require.NoError(t, os.Rename(filepath.Join(w.dir, "main.tf"), filepath.Join(module, "main.tf")))
+		require.NoError(t, os.WriteFile(filepath.Join(module, "extra.tf"), []byte(`resource "terraform_data" "d" { input = "x" }`+"\n"), 0o600))
+		for _, args := range [][]string{
+			{"init", "-q", "-b", "main"},
+			{"-c", "user.email=t@example.com", "-c", "user.name=t", "add", "."},
+			{"-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "-m", "first"},
+			{"remote", "add", "origin", "https://ci-bot:tok-SECRET@example.com/org/infra.git"},
+		} {
+			out, err := exec.Command("git", append([]string{"-C", w.dir}, args...)...).CombinedOutput()
+			require.NoError(t, err, string(out))
+		}
+		sha, err := exec.Command("git", "-C", w.dir, "rev-parse", "HEAD").Output()
+		require.NoError(t, err)
+		w.env = append(w.env, "GITHUB_ACTIONS=") // the same result whether or not the suite runs in Actions
+
+		w.okSidecar("-chdir=stacks/app", "init", "-input=false")
+		w.okSidecar("-chdir=stacks/app", "apply", "-auto-approve", "-input=false")
+
+		clean := false
+		versions, err := memory.ReadSnapshotVersions(w.snapshot)
+		require.NoError(t, err)
+		require.Len(t, versions, 1)
+		for _, v := range versions {
+			require.NotNil(t, v.Provenance)
+			assert.Equal(t, store.Provenance{
+				Source: store.ProvenanceGit, RepositoryURL: "https://example.com/org/infra.git",
+				Commit: strings.TrimSpace(string(sha)), Ref: "refs/heads/main", ModulePath: "stacks/app", Uncommitted: &clean,
+			}, *v.Provenance)
+		}
+		raw, err := os.ReadFile(w.snapshot)
+		require.NoError(t, err)
+		assert.NotContains(t, string(raw), "tok-SECRET")
+	})
+}

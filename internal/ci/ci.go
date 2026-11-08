@@ -20,6 +20,13 @@ type Context interface {
 	// WriteSummary publishes Markdown for the run. It does nothing where the
 	// system has no such feature.
 	WriteSummary(markdown string) error
+	// Provenance is where the run's code came from.
+	Provenance() Provenance
+}
+
+// Provenance is where a CI run's code came from, and which CI it was.
+type Provenance struct {
+	Source, RepositoryURL, Commit, Ref, RunURL string
 }
 
 // Detect returns the current CI context, or nil outside CI.
@@ -63,6 +70,16 @@ func (g *github) AuditDetail() map[string]any {
 		"run_attempt": g.attempt, "actor": g.actor, "sha": g.sha, "ref": g.ref,
 		"run_url": g.runURL(g.repository, g.runID),
 	}
+}
+
+// Provenance's run link names the attempt, because a re-run can write a
+// different state.
+func (g *github) Provenance() Provenance {
+	run := g.runURL(g.repository, g.runID)
+	if g.attempt != "" {
+		run += "/attempts/" + g.attempt
+	}
+	return Provenance{Source: "github-actions", RepositoryURL: g.server + "/" + g.repository, Commit: g.sha, Ref: g.ref, RunURL: run}
 }
 
 func (g *github) AcquiredBy() string {

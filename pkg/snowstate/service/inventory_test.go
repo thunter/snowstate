@@ -96,3 +96,26 @@ func TestSwitchingInventoryOffSavesVersionsAsBefore(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, saved.Inventory)
 }
+
+func TestAWriteRecordsItsProvenance(t *testing.T) {
+	want := &store.Provenance{Source: store.ProvenanceGit, RepositoryURL: "https://example.com/org/infra.git", Commit: "abc", ModulePath: "stacks/net"}
+	s, st := newSvc(t, func(o *Options) { o.Provenance = want })
+	ctx := context.Background()
+
+	v, err := s.Put(ctx, alice, testKey, "", stateBody(1), nil)
+	require.NoError(t, err)
+
+	saved, err := st.GetVersion(ctx, testKey, v.ID)
+	require.NoError(t, err)
+	assert.Equal(t, want, saved.Provenance)
+}
+
+func TestWithoutProvenanceNoneIsRecorded(t *testing.T) {
+	s, st := newSvc(t)
+	ctx := context.Background()
+	v, err := s.Put(ctx, alice, testKey, "", stateBody(1), nil)
+	require.NoError(t, err)
+	saved, err := st.GetVersion(ctx, testKey, v.ID)
+	require.NoError(t, err)
+	assert.Nil(t, saved.Provenance)
+}

@@ -583,3 +583,16 @@ the edge ends at a placeholder the reader owns, `<reader>#state:<target>`, so tw
 deleted target never clashes with its own history. Links resolve against current states, even in the history views, so a
 past version's edge can turn dangling after a later delete; they resolve only within one schema until #26.
 `INVENTORY_ROWS` now counts every Inventory row, outputs and links included. `codeVersion` is 5.
+
+**D90. Provenance comes from the sidecar, git is asked narrowly, and nothing doubtful is kept.** Only the sidecar runs
+where Terraform does, so only it records Provenance; a server records none. Git is run in the module's directory, which
+follows a leading `-chdir=`, and the module path comes from `git rev-parse --show-prefix` rather than comparing
+directories, which differ through symlinks such as macOS's `/var`. "Uncommitted changes" covers the module's directory
+and new files, but not `.terraform/`, which every run creates; when git can't answer it is unknown (NULL), not clean. A
+remote keeps no password, query or fragment, and no user name for http or https, where it is usually a token; an ssh
+login name is kept. A URL that won't parse may still hold a credential, so none of it is kept. In GitHub Actions the
+run's repository, commit and ref replace git's, its run link names the attempt, and the checkout's module path and
+changes are kept only when the checkout is the run's own repository, so a workflow that checks out another repository
+doesn't mix the two. On `pull_request` events GitHub's commit is the merge commit it builds, which is recorded as given.
+All git calls share one five-second limit, run without optional locks so they never block the operator's git, and are
+stopped soon after the limit even if git hangs. Restores record their own Provenance with #24.
