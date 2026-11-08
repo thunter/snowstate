@@ -30,3 +30,16 @@ func TestMigrateHintIsOnlyForMissingPrivileges(t *testing.T) {
 	assert.Equal(t, other, MigrateHint(other, "TF_STATE_SVC"))
 	assert.NoError(t, MigrateHint(nil, "TF_STATE_SVC"))
 }
+
+func TestRebuildHintPointsToTheAdminRole(t *testing.T) {
+	denied := fmt.Errorf("%w: %w", store.ErrForbidden, &sf.SnowflakeError{Number: 3001, Message: "Insufficient privileges"})
+	err := RebuildHint(denied, "TF_STATE_SVC")
+
+	assert.ErrorIs(t, err, store.ErrForbidden)
+	for _, want := range []string{"TF_STATE_SVC can't rebuild Inventory", "reads state bodies", "the Install's admin role", "<database>_ADMIN"} {
+		assert.ErrorContains(t, err, want)
+	}
+
+	other := errors.New("network down")
+	assert.Equal(t, other, RebuildHint(other, "TF_STATE_SVC"))
+}

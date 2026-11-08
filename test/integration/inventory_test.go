@@ -264,3 +264,56 @@ func TestARestoreCopiesInventoryOnSnowflake(t *testing.T) {
 		" WHERE STATE_KEY = ? AND IS_CURRENT", k).Scan(&source, &by, &from))
 	assert.Equal(t, []string{store.ProvenanceRestore, alice.Name, v1.ID}, []string{source, by, from})
 }
+
+// TestRebuildFillsInVersionsWrittenBeforeInventory writes versions with
+// extraction off, as before Inventory existed, then rebuilds them.
+func TestRebuildFillsInVersionsWrittenBeforeInventory(t *testing.T) {
+	ctx := context.Background()
+	fixture, err := os.ReadFile(filepath.Join(repoRoot(t), "pkg", "snowstate", "inventory", "testdata", "terraform-state.json"))
+	require.NoError(t, err)
+	st := newStore(t)
+	before := newService(t, st, func(o *service.Options) { o.InventoryDisabled = true })
+	k := key(t)
+	_, err = before.Put(ctx, alice, k, "", body(1), nil)
+	require.NoError(t, err)
+	_, err = before.Put(ctx, alice, k, "", fixture, nil)
+	require.NoError(t, err)
+
+	instances := func() int {
+		var n int
+		require.NoError(t, admin.QueryRowContext(ctx,
+			"SELECT COUNT(*) FROM "+inSchema("CURRENT_INSTANCES")+" WHERE STATE_KEY = ?", k).Scan(&n))
+		return n
+	}
+	require.Zero(t, instances())
+
+	s := newService(t, st)
+	r, err := s.RebuildInventory(ctx, alice, service.RebuildOptions{Prefix: k})
+	require.NoError(t, err)
+	assert.Equal(t, service.RebuildReport{Built: 1}, *r)
+	assert.Equal(t, 11, instances())
+	var nodes int
+	require.NoError(t, admin.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+inSchema("GRAPH_NODES")+
+		" WHERE STATE_KEY = ? AND KIND = 'instance'", k).Scan(&nodes))
+	assert.Positive(t, nodes)
+
+	r, err = s.RebuildInventory(ctx, alice, service.RebuildOptions{Prefix: k, AllVersions: true})
+	require.NoError(t, err)
+	assert.Equal(t, service.RebuildReport{Built: 1, UpToDate: 1}, *r, "only the history version is left to build")
+
+	r, err = s.RebuildInventory(ctx, alice, service.RebuildOptions{Prefix: k, AllVersions: true})
+	require.NoError(t, err)
+	assert.Equal(t, service.RebuildReport{UpToDate: 2}, *r)
+
+	// A rule change replaces the rows rather than adding to them.
+	rules := inventory.Rules{IdentityAttributes: []string{"id"}}
+	changed := newService(t, st, func(o *service.Options) { o.InventoryRules = &rules })
+	r, err = changed.RebuildInventory(ctx, alice, service.RebuildOptions{Prefix: k})
+	require.NoError(t, err)
+	assert.Equal(t, service.RebuildReport{Built: 1}, *r)
+	assert.Equal(t, 11, instances(), "the old rows are gone, not doubled")
+	var fingerprint string
+	require.NoError(t, admin.QueryRowContext(ctx, "SELECT v.INVENTORY_RULES FROM "+inSchema("STATE_VERSIONS")+
+		" v JOIN "+inSchema("STATES")+" s ON s.CURRENT_VERSION_ID = v.VERSION_ID WHERE s.STATE_KEY = ?", k).Scan(&fingerprint))
+	assert.Equal(t, `5:["id"]`, fingerprint)
+}

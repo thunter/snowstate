@@ -360,17 +360,18 @@ func (s *Store) GetLock(ctx context.Context, key string) (*store.Lock, error) {
 }
 
 const versionColumns = `VERSION_ID, STATE_KEY, SERIAL, LINEAGE, TF_VERSION, STATE_MD5, SIZE_BYTES,
-  STORAGE, STAGE_PATH, LOCK_ID, CREATED_AT, CREATED_BY, RESTORED_FROM`
+  STORAGE, STAGE_PATH, LOCK_ID, CREATED_AT, CREATED_BY, RESTORED_FROM, INVENTORY_RULES`
 
 func scanVersion(r scanner, extra ...any) (*store.Version, error) {
 	var v store.Version
-	var tf, stage, lockID, by, restored sql.NullString
+	var tf, stage, lockID, by, restored, rules sql.NullString
 	dest := []any{&v.ID, &v.Key, &v.Serial, &v.Lineage, &tf, &v.MD5, &v.SizeBytes,
-		&v.Storage, &stage, &lockID, &v.CreatedAt, &by, &restored}
+		&v.Storage, &stage, &lockID, &v.CreatedAt, &by, &restored, &rules}
 	if err := r.Scan(append(dest, extra...)...); err != nil {
 		return nil, err
 	}
 	v.TFVersion, v.StagePath, v.LockID, v.CreatedBy, v.RestoredFrom = tf.String, stage.String, lockID.String, by.String, restored.String
+	v.InventoryRules = rules.String
 	return &v, nil
 }
 

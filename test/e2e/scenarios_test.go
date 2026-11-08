@@ -501,12 +501,15 @@ resource "terraform_data" "d" { input = "x" }
 	assert.Contains(t, cli("lock", "release", key), "no lock held")
 	assert.Contains(t, cli("gc", "--dry-run"), "would remove")
 	assert.Contains(t, cli("gc"), "removed")
+	assert.Contains(t, cli("inventory", "rebuild", "--all-versions"), "built 0, skipped 0, up to date ",
+		"every version was built on write")
 
 	assert.Contains(t, cli("token", "revoke", id), "revoked")
 	events, err := memory.ReadSnapshotAudit(snapshot)
 	require.NoError(t, err)
 	assert.Contains(t, auditActions(events), store.ActionTokenCreate)
 	assert.Contains(t, auditActions(events), store.ActionTokenRevoke)
+	assert.Contains(t, auditActions(events), store.ActionInventoryRebuild)
 }
 
 func TestLockReleaseAsksFirst(t *testing.T) {

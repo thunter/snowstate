@@ -898,10 +898,13 @@ func (s *Service) extract(body []byte) *store.Inventory {
 	if s.opts.InventoryDisabled {
 		return nil
 	}
-	rules := inventory.DefaultRules()
-	if s.opts.InventoryRules != nil {
-		rules = *s.opts.InventoryRules
-	}
-	inv := inventory.Extract(body, rules)
+	inv := inventory.Extract(body, s.rules())
 	return &inv
+}
+
+func (s *Service) rules() inventory.Rules {
+	if s.opts.InventoryRules != nil {
+		return *s.opts.InventoryRules
+	}
+	return inventory.DefaultRules()
 }

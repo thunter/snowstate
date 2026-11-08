@@ -604,3 +604,22 @@ exactly which restored versions are out of date; a source with no Inventory give
 rebuild, and a restore copies the stored Inventory even while `inventory.enabled` is off, since nothing is extracted. The restored version's Provenance has source `restore` and nothing else: the operator is its `CREATED_BY` and
 the source version its `RESTORED_FROM`, both shown in `VERSION_PROVENANCE`. The source's repository and commit are not
 copied, because the restore was not run from that commit; they are one join away through `RESTORED_FROM`.
+
+**D92. `inventory rebuild` replaces Inventory per version, as the admin role, and trusts the fingerprint.** Each version
+is rebuilt in its own transaction: its Inventory columns are updated, then its Inventory rows deleted and written again.
+Updating the version's row first takes its lock, so a second rebuild of the same version waits and then deletes the
+first one's rows, rather than both adding theirs. A run stopped partway leaves every version either as it was or fully
+rebuilt, and the next run picks up where it stopped. A version that can't be loaded, such as one whose stage blob is
+missing, is counted as failed and the run carries on, ending with an error that names each one; a refusal from
+Snowflake stops it at once, since every other version would be refused too. Only the admin role has UPDATE on
+`STATE_VERSIONS` and DELETE on the Inventory tables, and the write role has neither (D85), so a rebuild with that role
+fails with a hint naming the admin role. A role that can't see the tables at all gets Snowflake's "does not exist or
+not authorized", which also means a wrong database or schema, so like `migrate` it gets no hint. A version is up to
+date when its stored fingerprint equals the current rules', including one stored as skipped: a version's body never
+changes and extraction is deterministic, so reading an encrypted state again on every run would only give the same
+answer. Changing the rules, or a new code version, makes everything due. `--prefix` matches whole path segments, as
+`state list --prefix` does, and states the principal can't administer are left out, as in `state list`. Deleted
+states are left out, since `gc` will remove them. The rebuild refuses while `inventory.enabled` is off, rather than
+appear to succeed while building nothing. One `INVENTORY_REBUILD` audit row records the options, the counts and any
+error. The real-Snowflake test proves the rebuild, and a unit test proves the hint against Snowflake's "insufficient
+privileges" error; a refusal on a real lesser role is left to the reader-role checks in #26.

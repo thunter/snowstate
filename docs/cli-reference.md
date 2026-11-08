@@ -15,6 +15,7 @@ Every `snowstate` command and flag. Configuration keys are covered in full in `s
 | [`lock list`](#snowstate-lock-list), [`release`](#snowstate-lock-release) | Inspect and release locks |
 | [`project create`](#snowstate-project-create), [`list`](#snowstate-project-list) | Manage `schema_per_project` tenancy |
 | [`gc`](#snowstate-gc) | Apply retention and sweep orphan blobs |
+| [`inventory rebuild`](#snowstate-inventory-rebuild) | Build Inventory for older versions, or after a rules change |
 | [`version`](#snowstate-version) | Print version information |
 | [`completion`](#snowstate-completion) | Generate shell completion scripts |
 | [`help`](#snowstate-help) | Show help for any command |
@@ -641,6 +642,32 @@ would remove 0 versions, 0 states, 0 orphan blobs
 
 $ snowstate gc
 removed 0 versions, 0 states, 0 orphan blobs
+```
+
+## snowstate inventory rebuild
+
+Builds the Inventory of versions written before Inventory existed, or before a change to `inventory.identity_attributes`
+or to snowstate's extraction rules. Each version records the rules that built its Inventory, and a version already built
+with the current rules is left alone, so running it again is cheap.
+
+It reads state bodies and replaces stored Inventory, so run it as the Install's admin role (`<database>_ADMIN` for a
+default Install). With another role it fails and says so. It covers current versions of states that aren't deleted,
+and refuses while `inventory.enabled` is off. A state that can't be read, such as an encrypted one, is stored as skipped
+and counted, and isn't tried again until the rules change. A version that can't be loaded, such as one whose stage file
+is missing, is counted as failed and the rest carry on; the command then exits with an error naming each one.
+
+```text
+snowstate inventory rebuild [flags]
+```
+
+| Flag | Default | Description |
+|---|---|---|
+| `--prefix` | all states | Only states whose key is this path or sits under it, such as `team/net`. |
+| `--all-versions` | off | Every version in history, not only current ones. |
+
+```text
+$ snowstate inventory rebuild --prefix team
+built 3, skipped 0, up to date 12, failed 0
 ```
 
 ## snowstate version

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `snowstate inventory rebuild [--prefix p] [--all-versions]` builds Inventory for versions written before it existed,
+  or after a rules change, and skips versions already built with the current rules. Run it as the admin role.
 - `state restore` copies the restored version's Inventory as stored, without parsing the state again, and records
   Provenance `restore`. `VERSION_PROVENANCE` now shows `RESTORED_FROM`.
 - `snowstate exec` records each version's Provenance: the repository, commit, branch, uncommitted changes, module path

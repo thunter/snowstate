@@ -89,12 +89,7 @@ func (t *txn) GetState(ctx context.Context, key string) (*store.StateMeta, error
 
 // InsertVersion implements store.Tx.
 func (t *txn) InsertVersion(ctx context.Context, v *store.Version) error {
-	var status, reason, rules sql.NullString
-	var rows sql.NullInt64
-	if inv := v.Inventory; inv != nil {
-		status, reason, rules = nullStr(inv.Status), nullStr(inv.Reason), nullStr(inv.Rules)
-		rows = sql.NullInt64{Int64: int64(inv.Rows()), Valid: true}
-	}
+	status, reason, rules, rows := inventoryHeader(v.Inventory)
 	var source, repositoryURL, commit, ref, runURL, modulePath sql.NullString
 	var uncommitted sql.NullBool
 	if p := v.Provenance; p != nil {
@@ -154,6 +149,48 @@ var (
 	linksTable        = inventoryTable{"STATE_LINKS", "STATE_KEY, FROM_ADDRESS, FROM_RESOURCE, BACKEND, TARGET_KEY"}
 	inventoryTables   = []inventoryTable{instancesTable, dependenciesTable, modulesTable, outputsTable, linksTable}
 )
+
+// ReplaceInventory implements store.Tx. It needs UPDATE on STATE_VERSIONS
+// and DELETE on the Inventory tables, which only the admin role has (D92).
+// The version's row is updated first, so a second rebuild of the same
+// version waits on its lock and then deletes these rows, rather than both
+// adding theirs.
+func (t *txn) ReplaceInventory(ctx context.Context, v *store.Version) error {
+	status, reason, rules, rows := inventoryHeader(v.Inventory)
+	res, err := t.s.exec(ctx, t.tx, "inventory_replace",
+		"UPDATE "+t.s.dataTable(v.Key, "STATE_VERSIONS")+" SET INVENTORY_STATUS = ?, INVENTORY_REASON = ?,"+
+			" INVENTORY_RULES = ?, INVENTORY_ROWS = ? WHERE VERSION_ID = ? AND STATE_KEY = ?",
+		status, reason, rules, rows, v.ID, v.Key)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return store.ErrNotFound
+	}
+	for _, table := range inventoryTables {
+		if _, err := t.s.exec(ctx, t.tx, "inventory_clear",
+			"DELETE FROM "+t.s.dataTable(v.Key, table.name)+" WHERE VERSION_ID = ? AND STATE_KEY = ?", v.ID, v.Key); err != nil {
+			return err
+		}
+	}
+	if v.Inventory == nil {
+		return nil
+	}
+	return t.insertInventory(ctx, v)
+}
+
+// inventoryHeader is an Inventory's columns on STATE_VERSIONS, all NULL when
+// there is none.
+func inventoryHeader(inv *store.Inventory) (status, reason, rules sql.NullString, rows sql.NullInt64) {
+	if inv == nil {
+		return
+	}
+	return nullStr(inv.Status), nullStr(inv.Reason), nullStr(inv.Rules), sql.NullInt64{Int64: int64(inv.Rows()), Valid: true}
+}
 
 // copyInventory copies the Inventory rows of v.InventoryFrom to v inside
 // Snowflake, so the rows never leave it and the body is not parsed again.

@@ -225,9 +225,34 @@ func (t *tx) InsertVersion(_ context.Context, v *store.Version) error {
 			cp.Inventory = &inv
 		}
 	}
+	cp.InventoryRules = rulesOf(cp.Inventory)
 	t.s.data.Versions[v.ID] = cp
 	t.undo = append(t.undo, func() { delete(t.s.data.Versions, v.ID) })
 	return nil
+}
+
+// ReplaceInventory implements store.Tx.
+func (t *tx) ReplaceInventory(_ context.Context, v *store.Version) error {
+	prev, ok := t.s.data.Versions[v.ID]
+	if !ok || prev.Key != v.Key {
+		return store.ErrNotFound
+	}
+	cp := prev
+	cp.Inventory, cp.InventoryRules = nil, rulesOf(v.Inventory)
+	if v.Inventory != nil {
+		inv := *v.Inventory
+		cp.Inventory = &inv
+	}
+	t.s.data.Versions[v.ID] = cp
+	t.undo = append(t.undo, func() { t.s.data.Versions[v.ID] = prev })
+	return nil
+}
+
+func rulesOf(inv *store.Inventory) string {
+	if inv == nil {
+		return ""
+	}
+	return inv.Rules
 }
 
 func (t *tx) PutState(_ context.Context, m *store.StateMeta) error {

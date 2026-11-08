@@ -36,18 +36,19 @@ const (
 
 // Audit actions, as stored in AUDIT_LOG.ACTION.
 const (
-	ActionGet         = "GET"
-	ActionPut         = "PUT"
-	ActionPutNoop     = "PUT_NOOP"
-	ActionDelete      = "DELETE"
-	ActionLock        = "LOCK"
-	ActionUnlock      = "UNLOCK"
-	ActionForceUnlock = "FORCE_UNLOCK"
-	ActionRestore     = "RESTORE"
-	ActionTokenCreate = "TOKEN_CREATE"
-	ActionTokenRevoke = "TOKEN_REVOKE"
-	ActionGC          = "GC"
-	ActionAdminRead   = "ADMIN_READ"
+	ActionGet              = "GET"
+	ActionPut              = "PUT"
+	ActionPutNoop          = "PUT_NOOP"
+	ActionDelete           = "DELETE"
+	ActionLock             = "LOCK"
+	ActionUnlock           = "UNLOCK"
+	ActionForceUnlock      = "FORCE_UNLOCK"
+	ActionRestore          = "RESTORE"
+	ActionTokenCreate      = "TOKEN_CREATE"
+	ActionTokenRevoke      = "TOKEN_REVOKE"
+	ActionGC               = "GC"
+	ActionInventoryRebuild = "INVENTORY_REBUILD"
+	ActionAdminRead        = "ADMIN_READ"
 )
 
 // Sentinel errors. ErrLocked and ErrLockMismatch are struct types below
@@ -159,6 +160,9 @@ type Version struct {
 	// Inventory describes what the version manages. Nil means it was never
 	// extracted, as for versions written before Inventory existed.
 	Inventory *Inventory
+	// InventoryRules is read back from the store: the rules fingerprint the
+	// stored Inventory was built with, or "" when it has none. Writes ignore it.
+	InventoryRules string
 	// InventoryFrom names a version of the same state whose Inventory the
 	// store copies, in the same transaction. A restore uses it so the body is
 	// not parsed again. When it is set, Inventory is ignored.
@@ -311,6 +315,9 @@ type Tx interface {
 	DeleteLock(ctx context.Context, key, lockID string) (bool, error)
 	GetState(ctx context.Context, key string) (*StateMeta, error)
 	InsertVersion(ctx context.Context, v *Version) error
+	// ReplaceInventory replaces the stored Inventory of version v.ID with
+	// v.Inventory, as inventory rebuild does.
+	ReplaceInventory(ctx context.Context, v *Version) error
 	// PutState moves the current pointer, clearing any soft delete.
 	PutState(ctx context.Context, m *StateMeta) error
 	SoftDeleteState(ctx context.Context, key, by string) error
