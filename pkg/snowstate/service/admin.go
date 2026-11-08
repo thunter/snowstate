@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/thunter/snowstate/pkg/snowstate/ids"
-	"github.com/thunter/snowstate/pkg/snowstate/inventory"
 	"github.com/thunter/snowstate/pkg/snowstate/keys"
 	"github.com/thunter/snowstate/pkg/snowstate/store"
 )
@@ -145,8 +144,7 @@ func (s *Service) Restore(ctx context.Context, p Principal, key, id string, forc
 		ID: ids.V7(), Key: key, Serial: old.Serial, Lineage: old.Lineage, TFVersion: old.TFVersion,
 		MD5: old.MD5, SizeBytes: old.SizeBytes, CreatedBy: p.Name, RestoredFrom: old.ID,
 	}
-	inv := inventory.Extract(blob.Body)
-	v.Inventory = &inv
+	v.Inventory = s.extract(blob.Body)
 	if lock != nil && force {
 		v.LockID = lock.LockID
 	}

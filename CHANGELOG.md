@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Inventory keeps allowlisted identifying attributes, such as `name` and `arn`, on Instances and graph nodes, as
+  `IDENTIFYING_ATTRIBUTES`, and never anything the state marks sensitive. `inventory.enabled` and `inventory.identity_attributes` configure it.
 - Inventory now records Dependencies and modules. `GRAPH_NODES` and `GRAPH_EDGES` describe each state as a graph, at
   Resource or Instance level, with history views for any past version, so a visualisation never needs a state body.
 - Every state write now stores its Inventory: each Instance's type, name, mode, module, provider, index key and status,

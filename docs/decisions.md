@@ -554,3 +554,18 @@ node of kind `missing`. A Resource whose only object is deposed still counts as 
 extraction now captures more, and `INVENTORY_ROWS` counts Instance, Dependency and module rows. Identifying attributes
 join the graph with #21, and the graph views are combined in `CONTROL` with #26. Project roles in `schema_per_project`
 get table access, as they already do for `STATE_INSTANCES`, because in direct mode they write these rows themselves.
+
+**D88. Identifying attributes are read safely, and the rules version is a fingerprint.** Only allowlisted attribute
+names are ever decoded; everything else in an attribute block stays raw bytes. A value is kept only if it is a non-empty
+string of 256 characters or fewer, counted in characters, not bytes. Terraform and OpenTofu both record sensitive paths
+as lists of steps, and a lone step is read too. Any path counts from its first step, so a nested sensitive value hides
+its whole top-level attribute. An empty path means the whole object, and markings that can't be read are treated the
+same way: nothing is kept for that Instance, because there's no way to tell what is safe. The real-tool fixtures use
+`random_password`, `tls_private_key` and a sensitive input; their secret values were replaced with `SECRET-` markers
+before committing, so no real key reaches the repository, while the sensitive markings are exactly as the tools wrote
+them. Because the allowlist is configurable, the rules version is the code version plus the sorted allowlist as JSON, so
+no two lists share one and changing either marks older Inventory as out of date. The column is called
+`IDENTIFYING_ATTRIBUTES`, not identity, because newer Terraform records its own resource identity in state. A Resource
+node shows its Instance's identifying attributes only when it has exactly one current object; deposed objects don't
+count. `inventory.enabled: false` saves versions with no Inventory, so `STATE_RESOURCES` lists them through the
+fallback, as before Inventory existed.

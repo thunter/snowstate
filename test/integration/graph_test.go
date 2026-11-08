@@ -4,6 +4,7 @@ package integration
 
 import (
 	"context"
+	"database/sql"
 	"os"
 	"path/filepath"
 	"sort"
@@ -12,6 +13,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/thunter/snowstate/pkg/snowstate/inventory"
+	"github.com/thunter/snowstate/pkg/snowstate/service"
 )
 
 type node struct{ ID, Label, Kind, Parent string }
@@ -180,4 +184,39 @@ func assertEveryEdgeHasBothEnds(t *testing.T, nodes []node, edges []edge) {
 		assert.True(t, ids[e.Source], "edge source %q has no node", e.Source)
 		assert.True(t, ids[e.Target], "edge target %q has no node", e.Target)
 	}
+}
+
+// TestIdentityReachesTheViews checks identifying attributes on Instances and
+// graph nodes, and that a sensitive one never does, even when allowlisted.
+func TestIdentityReachesTheViews(t *testing.T) {
+	ctx := context.Background()
+	rules := inventory.Rules{IdentityAttributes: []string{"name", "password"}}
+	s := newService(t, newStore(t), func(o *service.Options) { o.InventoryRules = &rules })
+	k := key(t)
+	b := []byte(`{"version":4,"serial":1,"lineage":"l","resources":[
+		{"mode":"managed","type":"db","name":"main","provider":"p","instances":[
+			{"attributes":{"name":"orders","password":"hunter2-SECRET"},"sensitive_attributes":[[{"type":"get_attr","value":"password"}]]}]},
+		{"mode":"managed","type":"web","name":"pool","provider":"p","instances":[
+			{"index_key":0,"attributes":{"name":"web-0"}},{"index_key":1,"attributes":{"name":"web-1"}}]},
+		{"mode":"managed","type":"lb","name":"edge","provider":"p","instances":[
+			{"attributes":{"name":"edge-new"}},{"deposed":"00000001","attributes":{"name":"edge-old"}}]}]}`)
+	_, err := s.Put(ctx, alice, k, "", b, nil)
+	require.NoError(t, err)
+
+	identity := func(view, where string, args ...any) string {
+		var got sql.NullString
+		require.NoError(t, admin.QueryRowContext(ctx, "SELECT TO_JSON(IDENTIFYING_ATTRIBUTES) FROM "+inSchema(view)+" WHERE "+where, args...).Scan(&got))
+		return got.String
+	}
+	assert.JSONEq(t, `{"name":"orders"}`, identity("CURRENT_INSTANCES", "STATE_KEY = ? AND ADDRESS = 'db.main'", k))
+	assert.JSONEq(t, `{"name":"orders"}`, identity("GRAPH_NODES", "ID = ? AND LEVEL = 'resource'", k+"#db.main"))
+	assert.Empty(t, identity("GRAPH_NODES", "ID = ? AND LEVEL = 'resource'", k+"#web.pool"), "two Instances, so no single identity")
+	assert.JSONEq(t, `{"name":"web-1"}`, identity("GRAPH_NODES", "ID = ? AND LEVEL = 'instance'", k+"#web.pool[1]#instance"))
+	assert.JSONEq(t, `{"name":"edge-new"}`, identity("GRAPH_NODES", "ID = ? AND LEVEL = 'resource'", k+"#lb.edge"),
+		"a deposed object doesn't count, so the current one's attributes show")
+
+	var leaks int
+	require.NoError(t, admin.QueryRowContext(ctx, "SELECT COUNT_IF(TO_JSON(IDENTIFYING_ATTRIBUTES) ILIKE '%SECRET%') FROM "+
+		inSchema("GRAPH_NODES")+" WHERE STATE_KEY = ?", k).Scan(&leaks))
+	assert.Zero(t, leaks)
 }

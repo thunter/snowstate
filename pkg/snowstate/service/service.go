@@ -122,8 +122,13 @@ type Options struct {
 	LockTTL                time.Duration
 	LogReads               bool
 	Retention              Retention
-	Logger                 *slog.Logger
-	Hooks                  Hooks
+	// InventoryRules says what extraction keeps; nil means the defaults, for
+	// frontends other than the CLI, which always passes its configuration.
+	InventoryRules *inventory.Rules
+	// InventoryDisabled saves versions with no Inventory at all.
+	InventoryDisabled bool
+	Logger            *slog.Logger
+	Hooks             Hooks
 
 	// AcquiredBy overrides ACQUIRED_BY on locks. The CI context uses it.
 	AcquiredBy string
@@ -330,10 +335,7 @@ func (s *Service) Put(ctx context.Context, p Principal, key, lockID string, body
 		LockID:    lockID,
 		CreatedBy: p.Name,
 	}
-	// Extraction never fails: an unreadable state is saved with a skipped
-	// Inventory, because storing state comes first (D81).
-	inv := inventory.Extract(body)
-	v.Inventory = &inv
+	v.Inventory = s.extract(body)
 	if err := s.placeBlob(ctx, v, body); err != nil {
 		return nil, err
 	}
@@ -883,4 +885,19 @@ func statusOf(err error) int {
 		return 503
 	}
 	return 500
+}
+
+// extract returns a version's Inventory, or nil when Inventory is switched
+// off. Extraction never fails: an unreadable state gets a skipped Inventory,
+// because storing state comes first (D81).
+func (s *Service) extract(body []byte) *store.Inventory {
+	if s.opts.InventoryDisabled {
+		return nil
+	}
+	rules := inventory.DefaultRules()
+	if s.opts.InventoryRules != nil {
+		rules = *s.opts.InventoryRules
+	}
+	inv := inventory.Extract(body, rules)
+	return &inv
 }

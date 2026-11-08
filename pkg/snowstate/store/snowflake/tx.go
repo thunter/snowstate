@@ -3,6 +3,7 @@ package snowflake
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"strings"
 	"time"
 
@@ -88,11 +89,10 @@ func (t *txn) GetState(ctx context.Context, key string) (*store.StateMeta, error
 
 // InsertVersion implements store.Tx.
 func (t *txn) InsertVersion(ctx context.Context, v *store.Version) error {
-	var status, reason sql.NullString
-	var rules, rows sql.NullInt64
+	var status, reason, rules sql.NullString
+	var rows sql.NullInt64
 	if inv := v.Inventory; inv != nil {
-		status, reason = nullStr(inv.Status), nullStr(inv.Reason)
-		rules = sql.NullInt64{Int64: int64(inv.RulesVersion), Valid: true}
+		status, reason, rules = nullStr(inv.Status), nullStr(inv.Reason), nullStr(inv.Rules)
 		rows = sql.NullInt64{Int64: int64(inv.Rows()), Valid: true}
 	}
 	_, err := t.s.exec(ctx, t.tx, "version_insert",
@@ -121,8 +121,16 @@ func (t *txn) insertInventory(ctx context.Context, v *store.Version) error {
 	inv := v.Inventory
 	instances := make([][]any, len(inv.Instances))
 	for n, i := range inv.Instances {
+		var identity sql.NullString
+		if len(i.Identifying) > 0 {
+			b, err := json.Marshal(i.Identifying)
+			if err != nil {
+				return err
+			}
+			identity = sql.NullString{String: string(b), Valid: true}
+		}
 		instances[n] = []any{v.ID, v.Key, i.Address, i.Resource, i.ConfigAddress, i.Mode, i.Type, i.Name,
-			nullStr(i.Module), nullStr(i.Provider), nullStr(i.IndexKey), nullStr(i.Status), nullStr(i.Deposed)}
+			nullStr(i.Module), nullStr(i.Provider), nullStr(i.IndexKey), nullStr(i.Status), nullStr(i.Deposed), identity}
 	}
 	deps := make([][]any, len(inv.Dependencies))
 	for n, d := range inv.Dependencies {
@@ -137,7 +145,7 @@ func (t *txn) insertInventory(ctx context.Context, v *store.Version) error {
 		rows          [][]any
 	}{
 		{"STATE_INSTANCES", "VERSION_ID, STATE_KEY, ADDRESS, RESOURCE_ADDRESS, CONFIG_ADDRESS, MODE, RESOURCE_TYPE," +
-			" RESOURCE_NAME, MODULE, PROVIDER, INDEX_KEY, STATUS, DEPOSED", instances},
+			" RESOURCE_NAME, MODULE, PROVIDER, INDEX_KEY, STATUS, DEPOSED, IDENTIFYING_ATTRIBUTES", instances},
 		{"STATE_DEPENDENCIES", "VERSION_ID, STATE_KEY, FROM_ADDRESS, FROM_RESOURCE, TO_ADDRESS, TO_RESOURCE", deps},
 		{"STATE_MODULES", "VERSION_ID, STATE_KEY, PATH, PARENT, NAME", modules},
 	} {

@@ -1,8 +1,10 @@
 package inventory
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -78,11 +80,11 @@ func TestExtractsInstancesFromRealStates(t *testing.T) {
 			body, err := os.ReadFile("testdata/" + file)
 			require.NoError(t, err)
 
-			inv := Extract(body)
+			inv := Extract(body, DefaultRules())
 
 			assert.Equal(t, store.InventoryExtracted, inv.Status)
 			assert.Empty(t, inv.Reason)
-			assert.Equal(t, RulesVersion, inv.RulesVersion)
+			assert.Equal(t, DefaultRules().Fingerprint(), inv.Rules)
 			assert.Equal(t, wantFixture, inv.Instances)
 			assert.Equal(t, wantDependencies, inv.Dependencies)
 			assert.Equal(t, wantModules, inv.Modules)
@@ -96,7 +98,7 @@ func TestDeposedObjectsAreTheirOwnInstances(t *testing.T) {
 		{"attributes":{"id":"i-new"}},
 		{"deposed":"00000001","attributes":{"id":"i-old"}}]}]}`)
 
-	inv := Extract(body)
+	inv := Extract(body, DefaultRules())
 
 	require.Equal(t, store.InventoryExtracted, inv.Status)
 	require.Len(t, inv.Instances, 2)
@@ -116,35 +118,35 @@ func TestStatesThatCannotBeReadAreSkippedWithAReason(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			inv := Extract([]byte(tc.body))
+			inv := Extract([]byte(tc.body), DefaultRules())
 
 			assert.Equal(t, store.InventorySkipped, inv.Status)
 			assert.Contains(t, inv.Reason, tc.reason)
 			assert.Empty(t, inv.Instances)
-			assert.Equal(t, RulesVersion, inv.RulesVersion)
+			assert.Equal(t, DefaultRules().Fingerprint(), inv.Rules)
 		})
 	}
 }
 
 func TestAnEmptyStateHasNoInstances(t *testing.T) {
-	inv := Extract([]byte(`{"version":4,"serial":1,"lineage":"l","resources":[]}`))
+	inv := Extract([]byte(`{"version":4,"serial":1,"lineage":"l","resources":[]}`), DefaultRules())
 	assert.Equal(t, store.InventoryExtracted, inv.Status)
 	assert.Empty(t, inv.Instances)
 }
 
-func TestNoAttributeValueIsCaptured(t *testing.T) {
+func TestNoUnlistedAttributeValueIsCaptured(t *testing.T) {
 	body := []byte(`{"version":4,"serial":1,"lineage":"l","resources":[{"mode":"managed","type":"random_password","name":"db",
 		"provider":"provider[\"registry.terraform.io/hashicorp/random\"]","instances":[
 		{"attributes":{"id":"none","result":"hunter2-SECRET"},"sensitive_attributes":[[{"type":"get_attr","value":"result"}]]}]}]}`)
 
-	inv := Extract(body)
+	inv := Extract(body, DefaultRules())
 
 	require.Len(t, inv.Instances, 1)
 	assert.NotContains(t, fmt.Sprintf("%+v", inv), "hunter2-SECRET")
 }
 
 func TestASkipReasonNeverQuotesTheState(t *testing.T) {
-	inv := Extract([]byte(`{"version":4,"serial":1,"lineage":"l","resources":[{"name":"p@ssw0rd-SECRET`))
+	inv := Extract([]byte(`{"version":4,"serial":1,"lineage":"l","resources":[{"name":"p@ssw0rd-SECRET`), DefaultRules())
 
 	assert.Equal(t, store.InventorySkipped, inv.Status)
 	assert.NotContains(t, inv.Reason, "SECRET")
@@ -175,7 +177,7 @@ func TestDependenciesFromDeposedObjectsAreLeftOut(t *testing.T) {
 		{"dependencies":["x.y"]},
 		{"deposed":"00000001","dependencies":["x.z"]}]}]}`)
 
-	inv := Extract(body)
+	inv := Extract(body, DefaultRules())
 
 	assert.Equal(t, []store.Dependency{{From: "a.b", FromResource: "a.b", To: "x.y"}}, inv.Dependencies, "x.y doesn't exist, so it has no ToResource")
 }
@@ -186,7 +188,7 @@ func TestADependencyInsideARepeatedModuleStaysInItsCopy(t *testing.T) {
 		{"module":"module.zone[\"a\"]","mode":"managed","type":"t","name":"y","provider":"p","instances":[{}]},
 		{"module":"module.zone[\"b\"]","mode":"managed","type":"t","name":"y","provider":"p","instances":[{}]}]}`)
 
-	inv := Extract(body)
+	inv := Extract(body, DefaultRules())
 
 	assert.Equal(t, []store.Dependency{{From: `module.zone["a"].t.x`, FromResource: `module.zone["a"].t.x`,
 		To: "module.zone.t.y", ToResource: `module.zone["a"].t.y`}}, inv.Dependencies)
@@ -197,12 +199,130 @@ func TestATargetWithOnlyADeposedObjectStillExists(t *testing.T) {
 		{"mode":"managed","type":"t","name":"x","provider":"p","instances":[{"dependencies":["t.y"]}]},
 		{"mode":"managed","type":"t","name":"y","provider":"p","instances":[{"deposed":"00000001"}]}]}`)
 
-	inv := Extract(body)
+	inv := Extract(body, DefaultRules())
 
 	require.Len(t, inv.Dependencies, 1)
 	assert.Equal(t, "t.y", inv.Dependencies[0].ToResource)
 }
 
-func TestRulesVersionCountsDependencies(t *testing.T) {
-	assert.Equal(t, 2, RulesVersion, "Dependencies and modules changed what extraction captures")
+func TestRulesFingerprintFollowsTheCodeAndTheAllowlist(t *testing.T) {
+	assert.Equal(t, `4:["arn","fully_qualified_name","name","self_link"]`, DefaultRules().Fingerprint())
+	assert.Equal(t, DefaultRules().Fingerprint(),
+		Rules{IdentityAttributes: []string{"self_link", "name", "arn", "fully_qualified_name"}}.Fingerprint(), "order doesn't matter")
+	assert.Equal(t, `4:[]`, Rules{}.Fingerprint())
+	assert.Equal(t, `4:["id","name"]`, Rules{IdentityAttributes: []string{"name", "id", "name"}}.Fingerprint())
+	assert.NotEqual(t, Rules{IdentityAttributes: []string{"a,b"}}.Fingerprint(), Rules{IdentityAttributes: []string{"a", "b"}}.Fingerprint(),
+		"different lists must never share a fingerprint")
+}
+
+func identifyingOf(t *testing.T, attributes, sensitive string, rules Rules) map[string]string {
+	t.Helper()
+	extra := ""
+	if sensitive != "" {
+		extra = `,"sensitive_attributes":` + sensitive
+	}
+	body := []byte(`{"version":4,"serial":1,"lineage":"l","resources":[{"mode":"managed","type":"t","name":"x","provider":"p",` +
+		`"instances":[{"attributes":` + attributes + extra + `}]}]}`)
+	inv := Extract(body, rules)
+	require.Equal(t, store.InventoryExtracted, inv.Status, inv.Reason)
+	require.Len(t, inv.Instances, 1)
+	return inv.Instances[0].Identifying
+}
+
+func TestIdentityKeepsAllowlistedStringsOnly(t *testing.T) {
+	long := strings.Repeat("a", 257)
+	edge := strings.Repeat("é", 256) // 256 characters, 512 bytes
+	got := identifyingOf(t, `{"id":"AKIAEXAMPLE","name":"web","arn":"arn:aws:x","fully_qualified_name":"`+edge+`",
+		"self_link":"`+long+`","password":"hunter2","tags":{"name":"no"}}`, "", DefaultRules())
+
+	assert.Equal(t, map[string]string{"name": "web", "arn": "arn:aws:x", "fully_qualified_name": edge}, got,
+		"id is off by default, self_link is over 256 characters, and the limit counts characters, not bytes")
+}
+
+func TestIdentitySkipsNonStrings(t *testing.T) {
+	got := identifyingOf(t, `{"name":42,"arn":null,"self_link":["x"]}`, "", DefaultRules())
+	assert.Empty(t, got)
+}
+
+func TestIdentityNeverKeepsWhatTheStateMarksSensitive(t *testing.T) {
+	rules := Rules{IdentityAttributes: []string{"name", "password"}}
+	tests := []struct{ name, sensitive string }{
+		{"paths of steps", `[[{"type":"get_attr","value":"password"}],[{"type":"get_attr","value":"name"}]]`},
+		{"bare steps", `[{"type":"get_attr","value":"password"},{"type":"get_attr","value":"name"}]`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := identifyingOf(t, `{"name":"web","password":"hunter2"}`, tc.sensitive, rules)
+			assert.Empty(t, got)
+		})
+	}
+}
+
+func TestUnreadableSensitiveMarkingsKeepNothing(t *testing.T) {
+	got := identifyingOf(t, `{"name":"web"}`, `"surprise"`, DefaultRules())
+	assert.Empty(t, got, "when we can't tell what is sensitive, nothing is kept")
+}
+
+func TestAnEmptyAllowlistKeepsNoIdentity(t *testing.T) {
+	got := identifyingOf(t, `{"name":"web","arn":"arn:aws:x"}`, "", Rules{})
+	assert.Empty(t, got)
+}
+
+func TestIdentityFromRealStates(t *testing.T) {
+	body, err := os.ReadFile("testdata/terraform-state.json")
+	require.NoError(t, err)
+
+	inv := Extract(body, Rules{IdentityAttributes: []string{"id"}})
+
+	for _, i := range inv.Instances {
+		if i.Mode == "managed" {
+			assert.Regexp(t, `^[0-9a-f-]{36}$`, i.Identifying["id"], i.Address)
+		}
+	}
+	assert.Empty(t, Extract(body, DefaultRules()).Instances[1].Identifying, "terraform_data has none of the default attributes")
+}
+
+func TestAnEmptySensitivePathMeansTheWholeObject(t *testing.T) {
+	for _, sensitive := range []string{`[[]]`, `[null]`} {
+		got := identifyingOf(t, `{"name":"web"}`, sensitive, DefaultRules())
+		assert.Empty(t, got, sensitive)
+	}
+}
+
+// TestRealSensitiveStatesLeakNothing uses states real Terraform and OpenTofu
+// wrote for a random_password, a tls_private_key and a sensitive input. The
+// secret values were replaced with SECRET- markers before the files were
+// committed; the sensitive markings are exactly as the tools wrote them.
+func TestRealSensitiveStatesLeakNothing(t *testing.T) {
+	for _, file := range []string{"sensitive-terraform.json", "sensitive-tofu.json"} {
+		t.Run(file, func(t *testing.T) {
+			body, err := os.ReadFile("testdata/" + file)
+			require.NoError(t, err)
+			require.Contains(t, string(body), "SECRET-", "the fixture holds the markers")
+
+			var every []string
+			var s struct {
+				Resources []struct {
+					Instances []struct {
+						Attributes map[string]json.RawMessage `json:"attributes"`
+					} `json:"instances"`
+				} `json:"resources"`
+			}
+			require.NoError(t, json.Unmarshal(body, &s))
+			for _, r := range s.Resources {
+				for _, i := range r.Instances {
+					for name := range i.Attributes {
+						every = append(every, name)
+					}
+				}
+			}
+
+			inv := Extract(body, Rules{IdentityAttributes: every})
+
+			out, err := json.Marshal(inv)
+			require.NoError(t, err)
+			assert.NotContains(t, string(out), "SECRET", "an allowlist naming every attribute still keeps nothing sensitive")
+			assert.Contains(t, inv.Instances[0].Identifying, "id", "non-sensitive values are still kept")
+		})
+	}
 }

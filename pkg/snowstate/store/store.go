@@ -172,7 +172,7 @@ const (
 type Inventory struct {
 	Status       string
 	Reason       string // why extraction was skipped
-	RulesVersion int    // which extraction rules built it
+	Rules        string // which extraction rules built it: code version and allowlist
 	Instances    []Instance
 	Dependencies []Dependency
 	Modules      []Module
@@ -197,6 +197,9 @@ type Instance struct {
 	IndexKey      string // as Terraform writes it in an address: 0 or "blue"
 	Status        string // empty, tainted or deposed
 	Deposed       string // a deposed object's key, which tells it apart from the current one
+	// Identity holds the allowlisted identifying attributes, such as name or
+	// ARN. Nil when there are none.
+	Identifying map[string]string
 }
 
 // Dependency is a recorded link from an Instance to a Resource it relies on.

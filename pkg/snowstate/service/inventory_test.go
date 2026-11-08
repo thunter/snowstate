@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/thunter/snowstate/pkg/snowstate/inventory"
 	"github.com/thunter/snowstate/pkg/snowstate/store"
 )
 
@@ -66,4 +67,32 @@ func TestARestoreCarriesTheRestoredVersionsInventory(t *testing.T) {
 	require.NotNil(t, saved.Inventory)
 	require.Len(t, saved.Inventory.Instances, 1)
 	assert.Equal(t, "aws_vpc.main", saved.Inventory.Instances[0].Address)
+}
+
+func TestTheConfiguredAllowlistIsUsed(t *testing.T) {
+	rules := inventory.Rules{IdentityAttributes: []string{"id"}}
+	s, st := newSvc(t, func(o *Options) { o.InventoryRules = &rules })
+	ctx := context.Background()
+	body := []byte(`{"version":4,"serial":1,"lineage":"line-1","resources":[{"mode":"managed","type":"aws_vpc","name":"main",
+		"provider":"p","instances":[{"attributes":{"id":"vpc-1","name":"main-vpc"}}]}]}`)
+
+	v, err := s.Put(ctx, alice, testKey, "", body, nil)
+	require.NoError(t, err)
+
+	saved, err := st.GetVersion(ctx, testKey, v.ID)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"id": "vpc-1"}, saved.Inventory.Instances[0].Identifying)
+	assert.Equal(t, `4:["id"]`, saved.Inventory.Rules)
+}
+
+func TestSwitchingInventoryOffSavesVersionsAsBefore(t *testing.T) {
+	s, st := newSvc(t, func(o *Options) { o.InventoryDisabled = true })
+	ctx := context.Background()
+
+	v, err := s.Put(ctx, alice, testKey, "", stateBody(1), nil)
+	require.NoError(t, err)
+
+	saved, err := st.GetVersion(ctx, testKey, v.ID)
+	require.NoError(t, err)
+	assert.Nil(t, saved.Inventory)
 }

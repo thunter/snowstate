@@ -1,0 +1,131 @@
+{
+  "version": 4,
+  "terraform_version": "1.17.1",
+  "serial": 4,
+  "lineage": "e4d6186f-0d91-f2eb-9c66-0caf2e9211a4",
+  "outputs": {},
+  "resources": [
+    {
+      "mode": "managed",
+      "type": "random_password",
+      "name": "db",
+      "provider": "provider[\"registry.terraform.io/hashicorp/random\"]",
+      "instances": [
+        {
+          "schema_version": 3,
+          "attributes": {
+            "bcrypt_hash": "SECRET-random_password-bcrypt_hash",
+            "id": "none",
+            "keepers": null,
+            "length": 24,
+            "lower": true,
+            "min_lower": 0,
+            "min_numeric": 0,
+            "min_special": 0,
+            "min_upper": 0,
+            "number": true,
+            "numeric": true,
+            "override_special": null,
+            "result": "SECRET-random_password-result",
+            "special": true,
+            "upper": true
+          },
+          "sensitive_attributes": [
+            [
+              {
+                "type": "get_attr",
+                "value": "bcrypt_hash"
+              }
+            ],
+            [
+              {
+                "type": "get_attr",
+                "value": "result"
+              }
+            ]
+          ],
+          "identity_schema_version": 0
+        }
+      ]
+    },
+    {
+      "mode": "managed",
+      "type": "terraform_data",
+      "name": "token",
+      "provider": "provider[\"terraform.io/builtin/terraform\"]",
+      "instances": [
+        {
+          "schema_version": 0,
+          "attributes": {
+            "id": "f790de48-b57d-d373-b349-72c338b23700",
+            "input": {
+              "value": "SECRET-terraform_data-input",
+              "type": "string"
+            },
+            "output": {
+              "value": "SECRET-terraform_data-output",
+              "type": "string"
+            },
+            "store": null,
+            "triggers_replace": null
+          },
+          "sensitive_attributes": [
+            [
+              {
+                "type": "get_attr",
+                "value": "input"
+              }
+            ]
+          ],
+          "identity_schema_version": 0
+        }
+      ]
+    },
+    {
+      "mode": "managed",
+      "type": "tls_private_key",
+      "name": "deploy",
+      "provider": "provider[\"registry.terraform.io/hashicorp/tls\"]",
+      "instances": [
+        {
+          "schema_version": 1,
+          "attributes": {
+            "algorithm": "ED25519",
+            "ecdsa_curve": "P224",
+            "id": "774d4bd55eff1a5894d7c47bc009197ef5c1d864",
+            "private_key_openssh": "SECRET-tls_private_key-private_key_openssh",
+            "private_key_pem": "SECRET-tls_private_key-private_key_pem",
+            "private_key_pem_pkcs8": "SECRET-tls_private_key-private_key_pem_pkcs8",
+            "public_key_fingerprint_md5": "1a:08:f2:6a:76:dc:17:72:04:1d:73:a9:5c:89:35:f9",
+            "public_key_fingerprint_sha256": "SHA256:bMt5i1lbU18g3QD5qQtRUB98M0/1U78qIfTNmRlDRgM",
+            "public_key_openssh": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIC46JpBTrMRTB83/KWAVT+sPtiNUAEf+fR2hZjUslU2n\n",
+            "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALjomkFOsxFMHzf8pYBVP6w+2I1QAR/59HaFmNSyVTac=\n-----END PUBLIC KEY-----\n",
+            "rsa_bits": 2048
+          },
+          "sensitive_attributes": [
+            [
+              {
+                "type": "get_attr",
+                "value": "private_key_openssh"
+              }
+            ],
+            [
+              {
+                "type": "get_attr",
+                "value": "private_key_pem"
+              }
+            ],
+            [
+              {
+                "type": "get_attr",
+                "value": "private_key_pem_pkcs8"
+              }
+            ]
+          ],
+          "identity_schema_version": 0
+        }
+      ]
+    }
+  ],
+  "check_results": null
+}

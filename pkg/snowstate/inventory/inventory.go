@@ -1,21 +1,54 @@
 // Package inventory extracts the Inventory of a state version: what it
-// manages, without any attribute values (SPEC §6.2.1).
+// manages, and only the allowlisted identifying attributes, never anything
+// the state marks sensitive (SPEC §6.2.1).
 package inventory
 
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/thunter/snowstate/pkg/snowstate/store"
 )
 
-// RulesVersion changes whenever extraction changes what it captures, so
-// snowstate inventory rebuild knows which versions are out of date.
-const RulesVersion = 2
+// codeVersion changes whenever extraction changes what it captures. With the
+// allowlist it makes up a Rules fingerprint, so snowstate inventory rebuild
+// knows which versions are out of date.
+const codeVersion = 4
 
-// state holds only the fields extraction reads. Attributes are never
-// decoded, so their values can't end up in the Inventory.
+// maxIdentityLength is the longest identifying value kept, so no large or
+// structured value slips through.
+const maxIdentityLength = 256
+
+// Rules says what extraction keeps beyond structure.
+type Rules struct {
+	// IdentityAttributes is the allowlist of identifying attributes. Anything
+	// the state marks sensitive is skipped whatever the list says.
+	IdentityAttributes []string
+}
+
+// DefaultRules is the default allowlist. id is left out, because it is
+// sometimes a credential, such as an AWS access key ID.
+func DefaultRules() Rules {
+	return Rules{IdentityAttributes: []string{"name", "fully_qualified_name", "arn", "self_link"}}
+}
+
+// Fingerprint identifies the rules: the code version and the sorted
+// allowlist, as JSON so no two lists can share one. A change to either makes
+// earlier Inventory out of date.
+func (r Rules) Fingerprint() string {
+	names := slices.Compact(slices.Sorted(slices.Values(r.IdentityAttributes)))
+	if names == nil {
+		names = []string{}
+	}
+	list, _ := json.Marshal(names) // a []string always marshals
+	return fmt.Sprintf("%d:%s", codeVersion, list)
+}
+
+// state holds only the fields extraction reads. Attribute values stay raw
+// bytes, and only allowlisted ones are ever decoded.
 type state struct {
 	Version           *int       `json:"version"`
 	EncryptionVersion string     `json:"encryption_version"`
@@ -32,18 +65,22 @@ type resource struct {
 }
 
 type instance struct {
-	IndexKey     json.RawMessage `json:"index_key"`
-	Status       string          `json:"status"`
-	Deposed      string          `json:"deposed"`
-	Dependencies []string        `json:"dependencies"`
+	// Attributes are kept raw, and only allowlisted keys are ever decoded.
+	Attributes          map[string]json.RawMessage `json:"attributes"`
+	SensitiveAttributes json.RawMessage            `json:"sensitive_attributes"`
+	IndexKey            json.RawMessage            `json:"index_key"`
+	Status              string                     `json:"status"`
+	Deposed             string                     `json:"deposed"`
+	Dependencies        []string                   `json:"dependencies"`
 }
 
 // Extract returns the Inventory of a state. It never fails: a state it can't
 // read gives a skipped Inventory with a reason, so the write still succeeds.
-func Extract(body []byte) store.Inventory {
-	inv := store.Inventory{Status: store.InventoryExtracted, RulesVersion: RulesVersion}
+func Extract(body []byte, rules Rules) store.Inventory {
+	fingerprint := rules.Fingerprint()
+	inv := store.Inventory{Status: store.InventoryExtracted, Rules: fingerprint}
 	skip := func(reason string) store.Inventory {
-		return store.Inventory{Status: store.InventorySkipped, Reason: reason, RulesVersion: RulesVersion}
+		return store.Inventory{Status: store.InventorySkipped, Reason: reason, Rules: fingerprint}
 	}
 	var s state
 	if err := json.Unmarshal(body, &s); err != nil {
@@ -70,6 +107,7 @@ func Extract(body []byte) store.Inventory {
 		}
 		for _, i := range r.Instances {
 			in := newInstance(r, i)
+			in.Identifying = identifying(i, rules.IdentityAttributes)
 			inv.Instances = append(inv.Instances, in)
 			if !hasTarget(targets[in.ConfigAddress], in.Resource) {
 				targets[in.ConfigAddress] = append(targets[in.ConfigAddress], target{in.Resource, r.Module})
@@ -224,4 +262,73 @@ func moduleSegments(path string) []string {
 		out = append(out, path[start:])
 	}
 	return out
+}
+
+// identity keeps the allowlisted attributes that are short strings and that
+// the state doesn't mark sensitive. If the sensitive markings can't be read,
+// it keeps nothing, because it can't tell what is safe.
+func identifying(i instance, allowlist []string) map[string]string {
+	if len(allowlist) == 0 || len(i.Attributes) == 0 {
+		return nil
+	}
+	sensitive, ok := sensitiveNames(i.SensitiveAttributes)
+	if !ok {
+		return nil
+	}
+	var out map[string]string
+	for _, name := range allowlist {
+		raw, present := i.Attributes[name]
+		if !present || sensitive[name] {
+			continue
+		}
+		var value string
+		if json.Unmarshal(raw, &value) != nil || value == "" || utf8.RuneCountInString(value) > maxIdentityLength {
+			continue
+		}
+		if out == nil {
+			out = map[string]string{}
+		}
+		out[name] = value
+	}
+	return out
+}
+
+// step is one step of a path to an attribute, as state records it.
+type step struct {
+	Type  string `json:"type"`
+	Value any    `json:"value"`
+}
+
+// sensitiveNames lists the top-level attributes that any sensitive path
+// starts at. State has recorded a path both as a list of steps and as a lone
+// step, so both are read. Anything else can't be read safely.
+func sensitiveNames(raw json.RawMessage) (map[string]bool, bool) {
+	names := map[string]bool{}
+	if len(raw) == 0 || string(raw) == "null" {
+		return names, true
+	}
+	var entries []json.RawMessage
+	if json.Unmarshal(raw, &entries) != nil {
+		return nil, false
+	}
+	for _, e := range entries {
+		var path []step
+		if json.Unmarshal(e, &path) != nil {
+			var lone step
+			if json.Unmarshal(e, &lone) != nil {
+				return nil, false
+			}
+			path = []step{lone}
+		}
+		// An empty path is the whole object, so nothing in it is safe.
+		if len(path) == 0 {
+			return nil, false
+		}
+		name, isName := path[0].Value.(string)
+		if path[0].Type != "get_attr" || !isName {
+			return nil, false
+		}
+		names[name] = true
+	}
+	return names, true
 }

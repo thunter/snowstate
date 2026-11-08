@@ -1,0 +1,127 @@
+{
+  "version": 4,
+  "terraform_version": "1.13.2",
+  "serial": 1,
+  "lineage": "7147da23-0ca2-7484-6828-e8937c1785ff",
+  "outputs": {},
+  "resources": [
+    {
+      "mode": "managed",
+      "type": "random_password",
+      "name": "db",
+      "provider": "provider[\"registry.opentofu.org/hashicorp/random\"]",
+      "instances": [
+        {
+          "schema_version": 3,
+          "attributes": {
+            "bcrypt_hash": "SECRET-random_password-bcrypt_hash",
+            "id": "none",
+            "keepers": null,
+            "length": 24,
+            "lower": true,
+            "min_lower": 0,
+            "min_numeric": 0,
+            "min_special": 0,
+            "min_upper": 0,
+            "number": true,
+            "numeric": true,
+            "override_special": null,
+            "result": "SECRET-random_password-result",
+            "special": true,
+            "upper": true
+          },
+          "sensitive_attributes": [
+            [
+              {
+                "type": "get_attr",
+                "value": "bcrypt_hash"
+              }
+            ],
+            [
+              {
+                "type": "get_attr",
+                "value": "result"
+              }
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "mode": "managed",
+      "type": "terraform_data",
+      "name": "token",
+      "provider": "provider[\"terraform.io/builtin/terraform\"]",
+      "instances": [
+        {
+          "schema_version": 0,
+          "attributes": {
+            "id": "d95846ad-2c6b-9ad3-f74d-9dc9e189ebda",
+            "input": {
+              "value": "SECRET-terraform_data-input",
+              "type": "string"
+            },
+            "output": {
+              "value": "SECRET-terraform_data-output",
+              "type": "string"
+            },
+            "triggers_replace": null
+          },
+          "sensitive_attributes": [
+            [
+              {
+                "type": "get_attr",
+                "value": "input"
+              }
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "mode": "managed",
+      "type": "tls_private_key",
+      "name": "deploy",
+      "provider": "provider[\"registry.opentofu.org/hashicorp/tls\"]",
+      "instances": [
+        {
+          "schema_version": 1,
+          "attributes": {
+            "algorithm": "ED25519",
+            "ecdsa_curve": "P224",
+            "id": "94e6a0c2bb3304f2f4917b1faa5ba64a52652306",
+            "private_key_openssh": "SECRET-tls_private_key-private_key_openssh",
+            "private_key_pem": "SECRET-tls_private_key-private_key_pem",
+            "private_key_pem_pkcs8": "SECRET-tls_private_key-private_key_pem_pkcs8",
+            "public_key_fingerprint_md5": "36:8b:8a:fe:a8:79:e5:48:69:00:b6:90:c7:ef:35:9d",
+            "public_key_fingerprint_sha256": "SHA256:IEJuQXZXQdfwokDj/K9rXi+Zys5nPVUJtNyTmPgh+SM",
+            "public_key_openssh": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKlBN1Rj5+Rot3cCbEteO5kXu5mLGXBUpj5VOzW3vNJf\n",
+            "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAqUE3VGPn5Gi3dwJsS147mRe7mYsZcFSmPlU7Nbe80l8=\n-----END PUBLIC KEY-----\n",
+            "rsa_bits": 2048
+          },
+          "sensitive_attributes": [
+            [
+              {
+                "type": "get_attr",
+                "value": "private_key_openssh"
+              }
+            ],
+            [
+              {
+                "type": "get_attr",
+                "value": "private_key_pem"
+              }
+            ],
+            [
+              {
+                "type": "get_attr",
+                "value": "private_key_pem_pkcs8"
+              }
+            ]
+          ]
+        }
+      ]
+    }
+  ],
+  "check_results": null
+}
