@@ -13,6 +13,8 @@ CREATE TABLE IF NOT EXISTS STATE_INSTANCES (
   VERSION_ID     VARCHAR(36)   NOT NULL,
   STATE_KEY      VARCHAR(512)  NOT NULL,
   ADDRESS        VARCHAR       NOT NULL,
+  RESOURCE_ADDRESS VARCHAR     NOT NULL,
+  CONFIG_ADDRESS VARCHAR       NOT NULL,
   MODE           VARCHAR       NOT NULL,
   RESOURCE_TYPE  VARCHAR       NOT NULL,
   RESOURCE_NAME  VARCHAR       NOT NULL,
@@ -21,6 +23,27 @@ CREATE TABLE IF NOT EXISTS STATE_INSTANCES (
   INDEX_KEY      VARCHAR,
   STATUS         VARCHAR,
   DEPOSED        VARCHAR
+) CLUSTER BY (STATE_KEY);
+
+-- Dependencies run from an Instance to a configuration address, as state
+-- records them, resolved in extraction to the Resource meant (TO_RESOURCE),
+-- or NULL when the target is gone. Modules list every module instance with
+-- its parent.
+CREATE TABLE IF NOT EXISTS STATE_DEPENDENCIES (
+  VERSION_ID     VARCHAR(36)   NOT NULL,
+  STATE_KEY      VARCHAR(512)  NOT NULL,
+  FROM_ADDRESS   VARCHAR       NOT NULL,
+  FROM_RESOURCE  VARCHAR       NOT NULL,
+  TO_ADDRESS     VARCHAR       NOT NULL,
+  TO_RESOURCE    VARCHAR
+) CLUSTER BY (STATE_KEY);
+
+CREATE TABLE IF NOT EXISTS STATE_MODULES (
+  VERSION_ID     VARCHAR(36)   NOT NULL,
+  STATE_KEY      VARCHAR(512)  NOT NULL,
+  PATH           VARCHAR       NOT NULL,
+  PARENT         VARCHAR,
+  NAME           VARCHAR       NOT NULL
 ) CLUSTER BY (STATE_KEY);
 
 CREATE OR REPLACE SECURE VIEW CURRENT_INSTANCES AS
@@ -55,3 +78,64 @@ FROM STATES s
 JOIN STATE_VERSIONS v ON v.VERSION_ID = s.CURRENT_VERSION_ID
 , LATERAL FLATTEN(input => TRY_PARSE_JSON(IFF(v.SIZE_BYTES <= 134217728, DECOMPRESS_STRING(v.CONTENT_ZLIB, 'ZLIB'), NULL)):resources) r
 WHERE s.DELETED_AT IS NULL AND v.STORAGE = 'INLINE' AND v.INVENTORY_STATUS IS DISTINCT FROM 'extracted';
+
+
+-- Graph views (§6.2.1, D83): the only contract a visualisation reads. Each
+-- row has a LEVEL, resource or instance, and filtering one level gives a whole
+-- graph. Node IDs are the state key, '#', and an address, which hold across
+-- versions; '#' can't appear in a state key. An Instance's ID adds '#instance',
+-- or '#deposed:<key>', so it never equals its Resource's ID.
+CREATE OR REPLACE SECURE VIEW GRAPH_NODES_HISTORY AS
+WITH levels AS (SELECT 'resource' AS LEVEL UNION ALL SELECT 'instance'),
+versions AS (SELECT VERSION_ID, STATE_KEY FROM STATE_VERSIONS WHERE INVENTORY_STATUS = 'extracted')
+SELECT v.VERSION_ID, v.STATE_KEY, l.LEVEL, v.STATE_KEY AS ID, v.STATE_KEY AS LABEL, 'state' AS KIND,
+       NULL::VARCHAR AS PARENT_ID, NULL::VARCHAR AS TYPE, NULL::VARCHAR AS PROVIDER
+FROM versions v CROSS JOIN levels l
+UNION ALL
+SELECT m.VERSION_ID, m.STATE_KEY, l.LEVEL, m.STATE_KEY || '#' || m.PATH, m.NAME, 'module',
+       m.STATE_KEY || IFF(m.PARENT IS NULL, '', '#' || m.PARENT), NULL, NULL
+FROM STATE_MODULES m CROSS JOIN levels l
+UNION ALL
+SELECT DISTINCT i.VERSION_ID, i.STATE_KEY, l.LEVEL, i.STATE_KEY || '#' || i.RESOURCE_ADDRESS,
+       IFF(i.MODE = 'data', 'data.', '') || i.RESOURCE_TYPE || '.' || i.RESOURCE_NAME,
+       IFF(i.MODE = 'data', 'data source', 'resource'),
+       i.STATE_KEY || IFF(i.MODULE IS NULL, '', '#' || i.MODULE), i.RESOURCE_TYPE, i.PROVIDER
+FROM STATE_INSTANCES i CROSS JOIN levels l
+UNION ALL
+SELECT i.VERSION_ID, i.STATE_KEY, 'instance', i.STATE_KEY || '#' || i.ADDRESS || IFF(i.DEPOSED IS NULL, '#instance', '#deposed:' || i.DEPOSED),
+       COALESCE('[' || i.INDEX_KEY || ']', i.RESOURCE_NAME) || IFF(i.DEPOSED IS NULL, '', ' (deposed)'),
+       'instance', i.STATE_KEY || '#' || i.RESOURCE_ADDRESS, i.RESOURCE_TYPE, i.PROVIDER
+FROM STATE_INSTANCES i
+UNION ALL
+-- A dangling Dependency's target gets a placeholder node, so every edge has
+-- both ends, which graph libraries need.
+SELECT DISTINCT d.VERSION_ID, d.STATE_KEY, l.LEVEL, d.STATE_KEY || '#' || d.TO_ADDRESS, d.TO_ADDRESS, 'missing',
+       d.STATE_KEY, NULL, NULL
+FROM STATE_DEPENDENCIES d CROSS JOIN levels l
+WHERE d.TO_RESOURCE IS NULL;
+
+-- Contains edges come from the parent links. At instance level a Dependency
+-- reaches every object of the Resource it resolved to.
+CREATE OR REPLACE SECURE VIEW GRAPH_EDGES_HISTORY AS
+SELECT VERSION_ID, STATE_KEY, LEVEL, PARENT_ID AS SOURCE_ID, ID AS TARGET_ID, 'contains' AS KIND, FALSE AS DANGLING
+FROM GRAPH_NODES_HISTORY WHERE PARENT_ID IS NOT NULL
+UNION ALL
+SELECT DISTINCT d.VERSION_ID, d.STATE_KEY, 'resource', d.STATE_KEY || '#' || d.FROM_RESOURCE,
+       d.STATE_KEY || '#' || COALESCE(d.TO_RESOURCE, d.TO_ADDRESS), 'dependency', d.TO_RESOURCE IS NULL
+FROM STATE_DEPENDENCIES d
+UNION ALL
+SELECT DISTINCT d.VERSION_ID, d.STATE_KEY, 'instance', d.STATE_KEY || '#' || d.FROM_ADDRESS || '#instance',
+       d.STATE_KEY || '#' || COALESCE(t.ADDRESS || IFF(t.DEPOSED IS NULL, '#instance', '#deposed:' || t.DEPOSED), d.TO_ADDRESS),
+       'dependency', d.TO_RESOURCE IS NULL
+FROM STATE_DEPENDENCIES d
+LEFT JOIN STATE_INSTANCES t ON t.VERSION_ID = d.VERSION_ID AND t.RESOURCE_ADDRESS = d.TO_RESOURCE;
+
+CREATE OR REPLACE SECURE VIEW GRAPH_NODES AS
+SELECT n.* FROM GRAPH_NODES_HISTORY n
+JOIN STATES s ON s.CURRENT_VERSION_ID = n.VERSION_ID
+WHERE s.DELETED_AT IS NULL;
+
+CREATE OR REPLACE SECURE VIEW GRAPH_EDGES AS
+SELECT e.* FROM GRAPH_EDGES_HISTORY e
+JOIN STATES s ON s.CURRENT_VERSION_ID = e.VERSION_ID
+WHERE s.DELETED_AT IS NULL;

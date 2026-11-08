@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Inventory now records Dependencies and modules. `GRAPH_NODES` and `GRAPH_EDGES` describe each state as a graph, at
+  Resource or Instance level, with history views for any past version, so a visualisation never needs a state body.
 - Every state write now stores its Inventory: each Instance's type, name, mode, module, provider, index key and status,
   with no attribute values. `CURRENT_INSTANCES` lists them, and `STATE_RESOURCES` now includes large, stage-stored
   states. A state that can't be read, such as an encrypted one, is still saved, with its Inventory marked skipped.

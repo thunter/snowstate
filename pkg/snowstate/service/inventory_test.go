@@ -24,7 +24,7 @@ func TestAWriteSavesTheVersionsInventory(t *testing.T) {
 	require.NotNil(t, saved.Inventory)
 	assert.Equal(t, store.InventoryExtracted, saved.Inventory.Status)
 	assert.Equal(t, []store.Instance{{
-		Address: "aws_vpc.main", Mode: "managed", Type: "aws_vpc", Name: "main",
+		Address: "aws_vpc.main", Resource: "aws_vpc.main", ConfigAddress: "aws_vpc.main", Mode: "managed", Type: "aws_vpc", Name: "main",
 		Provider: `provider["registry.terraform.io/hashicorp/aws"]`,
 	}}, saved.Inventory.Instances)
 }

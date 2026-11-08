@@ -16,16 +16,60 @@ const builtin = `provider["terraform.io/builtin/terraform"]`
 // wantFixture is what the fixture stacks under testdata manage, written out by
 // hand from the stack: a single resource, count, for_each with a tainted
 // instance, a module that depends on a root resource, a module nested inside
-// it, and a data source.
+// it, a module repeated with for_each (one key holds a dot), a data source, and
+// a resource that depends on the repeated module and the data source.
 var wantFixture = []store.Instance{
-	{Address: "data.terraform_remote_state.other", Mode: "data", Type: "terraform_remote_state", Name: "other", Provider: builtin},
-	{Address: "terraform_data.counted[0]", Mode: "managed", Type: "terraform_data", Name: "counted", Provider: builtin, IndexKey: "0"},
-	{Address: "terraform_data.counted[1]", Mode: "managed", Type: "terraform_data", Name: "counted", Provider: builtin, IndexKey: "1", Status: "tainted"},
-	{Address: `terraform_data.keyed["blue"]`, Mode: "managed", Type: "terraform_data", Name: "keyed", Provider: builtin, IndexKey: `"blue"`},
-	{Address: `terraform_data.keyed["green"]`, Mode: "managed", Type: "terraform_data", Name: "keyed", Provider: builtin, IndexKey: `"green"`},
-	{Address: "terraform_data.single", Mode: "managed", Type: "terraform_data", Name: "single", Provider: builtin},
-	{Address: "module.net.terraform_data.subnet", Mode: "managed", Type: "terraform_data", Name: "subnet", Module: "module.net", Provider: builtin},
-	{Address: "module.net.module.inner.terraform_data.route", Mode: "managed", Type: "terraform_data", Name: "route", Module: "module.net.module.inner", Provider: builtin},
+	inst("data.terraform_remote_state.other", "data", "terraform_remote_state", "other", "", "", ""),
+	inst("terraform_data.after_zone", "managed", "terraform_data", "after_zone", "", "", ""),
+	inst("terraform_data.counted[0]", "managed", "terraform_data", "counted", "", "0", ""),
+	inst("terraform_data.counted[1]", "managed", "terraform_data", "counted", "", "1", "tainted"),
+	inst(`terraform_data.keyed["blue"]`, "managed", "terraform_data", "keyed", "", `"blue"`, ""),
+	inst(`terraform_data.keyed["green"]`, "managed", "terraform_data", "keyed", "", `"green"`, ""),
+	inst("terraform_data.single", "managed", "terraform_data", "single", "", "", ""),
+	inst("module.net.terraform_data.subnet", "managed", "terraform_data", "subnet", "module.net", "", ""),
+	inst("module.net.module.inner.terraform_data.route", "managed", "terraform_data", "route", "module.net.module.inner", "", ""),
+	inst(`module.zone["a.b"].terraform_data.route`, "managed", "terraform_data", "route", `module.zone["a.b"]`, "", ""),
+	inst(`module.zone["c"].terraform_data.route`, "managed", "terraform_data", "route", `module.zone["c"]`, "", ""),
+}
+
+// inst fills in the two derived addresses from the expected values, written
+// out by hand below for the cases that differ.
+func inst(address, mode, typ, name, module, key, status string) store.Instance {
+	i := store.Instance{Address: address, Mode: mode, Type: typ, Name: name, Module: module, Provider: builtin, IndexKey: key, Status: status}
+	i.Resource, i.ConfigAddress = address, address
+	if key != "" {
+		i.Resource = address[:len(address)-len(key)-2]
+		i.ConfigAddress = i.Resource
+	}
+	return i
+}
+
+func init() {
+	// A repeated module's Instances keep the module's key in their Resource
+	// address, but not in their configuration address, which is what
+	// Terraform records in a dependency.
+	wantFixture[9].Resource, wantFixture[9].ConfigAddress = `module.zone["a.b"].terraform_data.route`, "module.zone.terraform_data.route"
+	wantFixture[10].Resource, wantFixture[10].ConfigAddress = `module.zone["c"].terraform_data.route`, "module.zone.terraform_data.route"
+}
+
+// A Dependency on the repeated module resolves to every copy, because the
+// root module isn't inside either of them.
+var wantDependencies = []store.Dependency{
+	{From: "terraform_data.after_zone", FromResource: "terraform_data.after_zone", To: "data.terraform_remote_state.other",
+		ToResource: "data.terraform_remote_state.other"},
+	{From: "terraform_data.after_zone", FromResource: "terraform_data.after_zone", To: "module.zone.terraform_data.route",
+		ToResource: `module.zone["a.b"].terraform_data.route`},
+	{From: "terraform_data.after_zone", FromResource: "terraform_data.after_zone", To: "module.zone.terraform_data.route",
+		ToResource: `module.zone["c"].terraform_data.route`},
+	{From: "module.net.terraform_data.subnet", FromResource: "module.net.terraform_data.subnet", To: "terraform_data.single",
+		ToResource: "terraform_data.single"},
+}
+
+var wantModules = []store.Module{
+	{Path: "module.net", Name: "net"},
+	{Path: "module.net.module.inner", Parent: "module.net", Name: "inner"},
+	{Path: `module.zone["a.b"]`, Name: `zone["a.b"]`},
+	{Path: `module.zone["c"]`, Name: `zone["c"]`},
 }
 
 func TestExtractsInstancesFromRealStates(t *testing.T) {
@@ -40,6 +84,8 @@ func TestExtractsInstancesFromRealStates(t *testing.T) {
 			assert.Empty(t, inv.Reason)
 			assert.Equal(t, RulesVersion, inv.RulesVersion)
 			assert.Equal(t, wantFixture, inv.Instances)
+			assert.Equal(t, wantDependencies, inv.Dependencies)
+			assert.Equal(t, wantModules, inv.Modules)
 		})
 	}
 }
@@ -103,4 +149,60 @@ func TestASkipReasonNeverQuotesTheState(t *testing.T) {
 	assert.Equal(t, store.InventorySkipped, inv.Status)
 	assert.NotContains(t, inv.Reason, "SECRET")
 	assert.NotContains(t, inv.Reason, "p@ss")
+}
+
+func TestModulePathsSplitOnlyBetweenModules(t *testing.T) {
+	tests := []struct {
+		path string
+		want []store.Module
+	}{
+		{"module.a", []store.Module{{Path: "module.a", Name: "a"}}},
+		{`module.a["x.y"].module.b[2]`, []store.Module{
+			{Path: `module.a["x.y"]`, Name: `a["x.y"]`},
+			{Path: `module.a["x.y"].module.b[2]`, Parent: `module.a["x.y"]`, Name: "b[2]"},
+		}},
+		{`module.a["q\"].module.z"]`, []store.Module{{Path: `module.a["q\"].module.z"]`, Name: `a["q\"].module.z"]`}}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.path, func(t *testing.T) {
+			assert.Equal(t, tc.want, modulesOf(tc.path))
+		})
+	}
+}
+
+func TestDependenciesFromDeposedObjectsAreLeftOut(t *testing.T) {
+	body := []byte(`{"version":4,"serial":3,"lineage":"l","resources":[{"mode":"managed","type":"a","name":"b","provider":"p","instances":[
+		{"dependencies":["x.y"]},
+		{"deposed":"00000001","dependencies":["x.z"]}]}]}`)
+
+	inv := Extract(body)
+
+	assert.Equal(t, []store.Dependency{{From: "a.b", FromResource: "a.b", To: "x.y"}}, inv.Dependencies, "x.y doesn't exist, so it has no ToResource")
+}
+
+func TestADependencyInsideARepeatedModuleStaysInItsCopy(t *testing.T) {
+	body := []byte(`{"version":4,"serial":1,"lineage":"l","resources":[
+		{"module":"module.zone[\"a\"]","mode":"managed","type":"t","name":"x","provider":"p","instances":[{"dependencies":["module.zone.t.y"]}]},
+		{"module":"module.zone[\"a\"]","mode":"managed","type":"t","name":"y","provider":"p","instances":[{}]},
+		{"module":"module.zone[\"b\"]","mode":"managed","type":"t","name":"y","provider":"p","instances":[{}]}]}`)
+
+	inv := Extract(body)
+
+	assert.Equal(t, []store.Dependency{{From: `module.zone["a"].t.x`, FromResource: `module.zone["a"].t.x`,
+		To: "module.zone.t.y", ToResource: `module.zone["a"].t.y`}}, inv.Dependencies)
+}
+
+func TestATargetWithOnlyADeposedObjectStillExists(t *testing.T) {
+	body := []byte(`{"version":4,"serial":1,"lineage":"l","resources":[
+		{"mode":"managed","type":"t","name":"x","provider":"p","instances":[{"dependencies":["t.y"]}]},
+		{"mode":"managed","type":"t","name":"y","provider":"p","instances":[{"deposed":"00000001"}]}]}`)
+
+	inv := Extract(body)
+
+	require.Len(t, inv.Dependencies, 1)
+	assert.Equal(t, "t.y", inv.Dependencies[0].ToResource)
+}
+
+func TestRulesVersionCountsDependencies(t *testing.T) {
+	assert.Equal(t, 2, RulesVersion, "Dependencies and modules changed what extraction captures")
 }

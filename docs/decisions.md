@@ -533,3 +533,24 @@ insert, which is step 3 in §6.4 rather than a separate step 6, inside the same 
 like the rest of history. `gc` deletes Inventory rows with their versions, and a restore extracts Inventory from the
 restored body. #24 adds Provenance to restores. `inventory.enabled` and the allowlist arrive with #21, and extraction
 runs before the no-op check in §6.4, so an identical write is parsed for nothing.
+
+**D86. The graph views have a level column, IDs of their own per kind, and match Dependencies on configuration
+addresses.** Real Terraform records a Dependency on a repeated module without the module's keys, as
+`module.zone.terraform_data.route`, while its Instances sit at `module.zone["a.b"]...`, so every Instance also stores
+its configuration address, and Dependencies resolve on that. A Dependency on a repeated module therefore reaches every
+copy. One `LEVEL` column, rather than separate views per level, keeps the visualisation's contract to two views, and
+repeating state and module rows at both levels means filtering one level always gives a whole graph. An Instance without
+an index key would otherwise share its Resource's ID, which graph libraries can't handle, so Instance IDs end in
+`#instance`, or `#deposed:<key>`. Dependencies from deposed objects are left out, because those objects are on their way
+out. Module paths are split only between modules, so a key holding a dot, such as `"a.b"`, stays whole.
+
+**D87. Dependencies are resolved in extraction, and dangling ones end at a placeholder node.** Matching on configuration
+addresses in SQL linked a Dependency inside a repeated module to every copy, but Terraform records one inside
+`module.zone["a"]` on `module.zone.y` without the key, meaning its own copy's `y`. Extraction now resolves each
+Dependency to the Resources it means, keeping to the source's own copy wherever their module paths agree, and stores one
+row per target with `TO_RESOURCE`, or none when it is gone. This rule lives in Go, where it is unit tested. A dangling
+edge would otherwise point at a node that doesn't exist, which Cytoscape, vis and d3 reject or drop, so each one gets a
+node of kind `missing`. A Resource whose only object is deposed still counts as a target. `RulesVersion` is 2, because
+extraction now captures more, and `INVENTORY_ROWS` counts Instance, Dependency and module rows. Identifying attributes
+join the graph with #21, and the graph views are combined in `CONTROL` with #26. Project roles in `schema_per_project`
+get table access, as they already do for `STATE_INSTANCES`, because in direct mode they write these rows themselves.

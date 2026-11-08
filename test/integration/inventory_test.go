@@ -43,7 +43,7 @@ func TestInventoryIsStoredOnWrite(t *testing.T) {
 			var n int
 			require.NoError(t, admin.QueryRowContext(ctx,
 				"SELECT COUNT(*) FROM "+inSchema("CURRENT_INSTANCES")+" WHERE STATE_KEY = ?", k).Scan(&n))
-			assert.Equal(t, 8, n)
+			assert.Equal(t, 11, n)
 
 			var status string
 			require.NoError(t, admin.QueryRowContext(ctx, "SELECT STATUS FROM "+inSchema("CURRENT_INSTANCES")+
@@ -58,7 +58,7 @@ func TestInventoryIsStoredOnWrite(t *testing.T) {
 			assert.Equal(t, 1, count)
 			require.NoError(t, admin.QueryRowContext(ctx,
 				"SELECT COUNT(*) FROM "+inSchema("STATE_RESOURCES")+" WHERE STATE_KEY = ?", k).Scan(&n))
-			assert.Equal(t, 6, n, "a stage-stored state is listed too")
+			assert.Equal(t, 9, n, "a stage-stored state is listed too")
 		})
 	}
 }
@@ -167,15 +167,21 @@ func TestGCRemovesInventoryWithItsVersion(t *testing.T) {
 	s := newService(t, st, func(o *service.Options) { o.Retention.KeepVersions = 1 })
 	k := key(t)
 	for serial := 1; serial <= 3; serial++ {
-		_, err := s.Put(ctx, alice, k, "", body(serial), nil)
+		withGraph := fmt.Sprintf(`{"version":4,"serial":%d,"lineage":"l","resources":[
+			{"module":"module.m","mode":"managed","type":"t","name":"a","provider":"p","instances":[{"dependencies":["module.m.t.b"]}]},
+			{"module":"module.m","mode":"managed","type":"t","name":"b","provider":"p","instances":[{}]}]}`, serial)
+		_, err := s.Put(ctx, alice, k, "", []byte(withGraph), nil)
 		require.NoError(t, err)
 	}
 	_, err := s.GC(ctx, alice, false)
 	require.NoError(t, err)
 
-	var versions, versionsWithInstances int
+	var versions int
 	require.NoError(t, admin.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+inSchema("STATE_VERSIONS")+" WHERE STATE_KEY = ?", k).Scan(&versions))
-	require.NoError(t, admin.QueryRowContext(ctx, "SELECT COUNT(DISTINCT VERSION_ID) FROM "+inSchema("STATE_INSTANCES")+" WHERE STATE_KEY = ?", k).Scan(&versionsWithInstances))
 	assert.Equal(t, 1, versions)
-	assert.Equal(t, 1, versionsWithInstances, "no Inventory rows are left for removed versions")
+	for _, table := range []string{"STATE_INSTANCES", "STATE_DEPENDENCIES", "STATE_MODULES"} {
+		var kept int
+		require.NoError(t, admin.QueryRowContext(ctx, "SELECT COUNT(DISTINCT VERSION_ID) FROM "+inSchema(table)+" WHERE STATE_KEY = ?", k).Scan(&kept))
+		assert.Equal(t, 1, kept, "no %s rows are left for removed versions", table)
+	}
 }

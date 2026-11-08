@@ -1,7 +1,7 @@
 {
   "version": 4,
   "terraform_version": "1.13.2",
-  "serial": 4,
+  "serial": 6,
   "lineage": "de9861b4-a7a6-e9b1-d03c-c9c3048b642f",
   "outputs": {
     "greeting": {
@@ -48,6 +48,34 @@
     {
       "mode": "managed",
       "type": "terraform_data",
+      "name": "after_zone",
+      "provider": "provider[\"terraform.io/builtin/terraform\"]",
+      "instances": [
+        {
+          "schema_version": 0,
+          "attributes": {
+            "id": "8677f88e-8810-e3e3-7a72-a2726e35f36a",
+            "input": {
+              "value": "last",
+              "type": "string"
+            },
+            "output": {
+              "value": "last",
+              "type": "string"
+            },
+            "triggers_replace": null
+          },
+          "sensitive_attributes": [],
+          "dependencies": [
+            "data.terraform_remote_state.other",
+            "module.zone.terraform_data.route"
+          ]
+        }
+      ]
+    },
+    {
+      "mode": "managed",
+      "type": "terraform_data",
       "name": "counted",
       "provider": "provider[\"terraform.io/builtin/terraform\"]",
       "instances": [
@@ -73,7 +101,7 @@
           "status": "tainted",
           "schema_version": 0,
           "attributes": {
-            "id": "5cbd0410-83db-8679-7c0c-c19379426d00",
+            "id": "7c4b3f7e-4b28-f9f6-f6eb-29c9732012cc",
             "input": {
               "value": 1,
               "type": "number"
@@ -193,6 +221,56 @@
           "schema_version": 0,
           "attributes": {
             "id": "2bb937e0-78c2-1900-cfa2-20b7130ac6d3",
+            "input": {
+              "value": "inner",
+              "type": "string"
+            },
+            "output": {
+              "value": "inner",
+              "type": "string"
+            },
+            "triggers_replace": null
+          },
+          "sensitive_attributes": []
+        }
+      ]
+    },
+    {
+      "module": "module.zone[\"a.b\"]",
+      "mode": "managed",
+      "type": "terraform_data",
+      "name": "route",
+      "provider": "provider[\"terraform.io/builtin/terraform\"]",
+      "instances": [
+        {
+          "schema_version": 0,
+          "attributes": {
+            "id": "d2bc4d62-67c5-c28b-3902-fd1c65e92240",
+            "input": {
+              "value": "inner",
+              "type": "string"
+            },
+            "output": {
+              "value": "inner",
+              "type": "string"
+            },
+            "triggers_replace": null
+          },
+          "sensitive_attributes": []
+        }
+      ]
+    },
+    {
+      "module": "module.zone[\"c\"]",
+      "mode": "managed",
+      "type": "terraform_data",
+      "name": "route",
+      "provider": "provider[\"terraform.io/builtin/terraform\"]",
+      "instances": [
+        {
+          "schema_version": 0,
+          "attributes": {
+            "id": "2bcaa208-703b-c6b2-51e3-f2b62313a6b7",
             "input": {
               "value": "inner",
               "type": "string"

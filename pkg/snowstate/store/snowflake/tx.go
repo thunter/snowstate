@@ -93,7 +93,7 @@ func (t *txn) InsertVersion(ctx context.Context, v *store.Version) error {
 	if inv := v.Inventory; inv != nil {
 		status, reason = nullStr(inv.Status), nullStr(inv.Reason)
 		rules = sql.NullInt64{Int64: int64(inv.RulesVersion), Valid: true}
-		rows = sql.NullInt64{Int64: int64(len(inv.Instances)), Valid: true}
+		rows = sql.NullInt64{Int64: int64(inv.Rows()), Valid: true}
 	}
 	_, err := t.s.exec(ctx, t.tx, "version_insert",
 		"INSERT INTO "+t.s.dataTable(v.Key, "STATE_VERSIONS")+
@@ -108,30 +108,59 @@ func (t *txn) InsertVersion(ctx context.Context, v *store.Version) error {
 	if err != nil || v.Inventory == nil {
 		return err
 	}
-	return t.insertInstances(ctx, v)
+	return t.insertInventory(ctx, v)
 }
 
-// instanceBatch keeps each insert well under the driver's array-binding
+// inventoryBatch keeps each insert well under the driver's array-binding
 // threshold, so rows are bound inline rather than staged.
-const instanceBatch = 500
+const inventoryBatch = 500
 
-// insertInstances writes the version's Instances in batches, in the same
+// insertInventory writes the version's Inventory rows in batches, in the same
 // transaction as the version (D80).
-func (t *txn) insertInstances(ctx context.Context, v *store.Version) error {
-	all := v.Inventory.Instances
-	for start := 0; start < len(all); start += instanceBatch {
-		batch := all[start:min(start+instanceBatch, len(all))]
-		values := make([]string, 0, len(batch))
-		args := make([]any, 0, len(batch)*11)
-		for _, i := range batch {
-			values = append(values, "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-			args = append(args, v.ID, v.Key, i.Address, i.Mode, i.Type, i.Name,
-				nullStr(i.Module), nullStr(i.Provider), nullStr(i.IndexKey), nullStr(i.Status), nullStr(i.Deposed))
+func (t *txn) insertInventory(ctx context.Context, v *store.Version) error {
+	inv := v.Inventory
+	instances := make([][]any, len(inv.Instances))
+	for n, i := range inv.Instances {
+		instances[n] = []any{v.ID, v.Key, i.Address, i.Resource, i.ConfigAddress, i.Mode, i.Type, i.Name,
+			nullStr(i.Module), nullStr(i.Provider), nullStr(i.IndexKey), nullStr(i.Status), nullStr(i.Deposed)}
+	}
+	deps := make([][]any, len(inv.Dependencies))
+	for n, d := range inv.Dependencies {
+		deps[n] = []any{v.ID, v.Key, d.From, d.FromResource, d.To, nullStr(d.ToResource)}
+	}
+	modules := make([][]any, len(inv.Modules))
+	for n, m := range inv.Modules {
+		modules[n] = []any{v.ID, v.Key, m.Path, nullStr(m.Parent), m.Name}
+	}
+	for _, table := range []struct {
+		name, columns string
+		rows          [][]any
+	}{
+		{"STATE_INSTANCES", "VERSION_ID, STATE_KEY, ADDRESS, RESOURCE_ADDRESS, CONFIG_ADDRESS, MODE, RESOURCE_TYPE," +
+			" RESOURCE_NAME, MODULE, PROVIDER, INDEX_KEY, STATUS, DEPOSED", instances},
+		{"STATE_DEPENDENCIES", "VERSION_ID, STATE_KEY, FROM_ADDRESS, FROM_RESOURCE, TO_ADDRESS, TO_RESOURCE", deps},
+		{"STATE_MODULES", "VERSION_ID, STATE_KEY, PATH, PARENT, NAME", modules},
+	} {
+		if err := t.insertRows(ctx, t.s.dataTable(v.Key, table.name), table.columns, table.rows); err != nil {
+			return err
 		}
-		if _, err := t.s.exec(ctx, t.tx, "instances_insert",
-			"INSERT INTO "+t.s.dataTable(v.Key, "STATE_INSTANCES")+
-				" (VERSION_ID, STATE_KEY, ADDRESS, MODE, RESOURCE_TYPE, RESOURCE_NAME, MODULE, PROVIDER, INDEX_KEY, STATUS, DEPOSED)"+
-				" VALUES "+strings.Join(values, ", "), args...); err != nil {
+	}
+	return nil
+}
+
+// insertRows inserts rows in batches of inventoryBatch.
+func (t *txn) insertRows(ctx context.Context, table, columns string, rows [][]any) error {
+	for start := 0; start < len(rows); start += inventoryBatch {
+		batch := rows[start:min(start+inventoryBatch, len(rows))]
+		placeholder := "(" + strings.TrimSuffix(strings.Repeat("?, ", len(batch[0])), ", ") + ")"
+		values := make([]string, 0, len(batch))
+		args := make([]any, 0, len(batch)*len(batch[0]))
+		for _, row := range batch {
+			values = append(values, placeholder)
+			args = append(args, row...)
+		}
+		if _, err := t.s.exec(ctx, t.tx, "inventory_insert",
+			"INSERT INTO "+table+" ("+columns+") VALUES "+strings.Join(values, ", "), args...); err != nil {
 			return err
 		}
 	}

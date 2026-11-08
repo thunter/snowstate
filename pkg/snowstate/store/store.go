@@ -174,19 +174,47 @@ type Inventory struct {
 	Reason       string // why extraction was skipped
 	RulesVersion int    // which extraction rules built it
 	Instances    []Instance
+	Dependencies []Dependency
+	Modules      []Module
 }
+
+// Rows is how many rows the Inventory produces.
+func (i *Inventory) Rows() int { return len(i.Instances) + len(i.Dependencies) + len(i.Modules) }
 
 // Instance is one real object a Resource manages or reads.
 type Instance struct {
-	Address  string // full instance address, such as module.net.aws_subnet.a["x"]
-	Mode     string // managed or data
-	Type     string
-	Name     string
-	Module   string // module path, empty for the root module
-	Provider string
-	IndexKey string // as Terraform writes it in an address: 0 or "blue"
-	Status   string // empty, tainted or deposed
-	Deposed  string // a deposed object's key, which tells it apart from the current one
+	Address string // full instance address, such as module.net.aws_subnet.a["x"]
+	// Resource is the address without this Instance's own index key.
+	Resource string
+	// ConfigAddress is the address with every key removed, including module
+	// keys. It is what Terraform records as a Dependency's target.
+	ConfigAddress string
+	Mode          string // managed or data
+	Type          string
+	Name          string
+	Module        string // module path, empty for the root module
+	Provider      string
+	IndexKey      string // as Terraform writes it in an address: 0 or "blue"
+	Status        string // empty, tainted or deposed
+	Deposed       string // a deposed object's key, which tells it apart from the current one
+}
+
+// Dependency is a recorded link from an Instance to a Resource it relies on.
+type Dependency struct {
+	From         string // the Instance's address
+	FromResource string // its Resource address
+	To           string // the target's configuration address, as Terraform records it
+	// ToResource is the Resource it resolves to, or empty when the target
+	// is gone. A Dependency on a repeated module reaches every copy, so it
+	// has one entry per copy.
+	ToResource string
+}
+
+// Module is one module instance in a state, such as module.zone["a"].
+type Module struct {
+	Path   string // full path, such as module.net.module.inner
+	Parent string // the enclosing module's path, empty for one in the root module
+	Name   string // the last part of the path, without "module."
 }
 
 // Token is a row in TOKENS. Only the HMAC of the token is ever stored.
