@@ -1,0 +1,17 @@
+.env*
+.venv/
+__pycache__/
+.pytest_cache/
+.python_packages/
+node_modules/
+dist/
+build/
+output/
+.DS_Store
+
+# demo-data run artefacts
+demo-data/.work/
+*.tfstate
+*.tfstate.backup
+.terraform/
+.terraform.lock.hcl

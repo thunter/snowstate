@@ -1,0 +1,49 @@
+version: 2
+
+# Snowstate Explorer: a read-only UI over snowstate's Terraform state backend.
+# FastAPI (backend/) serves the Vite build (frontend/dist) and /api on $PORT.
+name: SNOWSTATE_UI
+database: TF_STATE_DEV
+schema: APPS
+query_warehouse: SNOWSTATE_DEV_WH
+build_eai: SNOWSTATE_UI_BUILD_EAI
+
+runtime: python
+compute_resource: SERVERLESS
+
+label: Snowstate Explorer
+description: Timeline, graph diff and inventory of Terraform state stored by snowstate
+
+environment_variables:
+  - name: SNOWSTATE_DEFAULT_BACKEND
+    value: TF_STATE_DEV.DEMO_BACKEND
+  - name: SNOWSTATE_WAREHOUSE
+    value: SNOWSTATE_DEV_WH
+
+ignore:
+  - .git
+  - .cortex
+  - .env*
+  - .venv
+  - node_modules
+  - .python_packages
+  - dist
+  - output
+  - __pycache__
+  - "*.pyc"
+  - .pytest_cache
+  - demo-data
+  - sql
+
+install:
+  commands:
+    - npm --prefix frontend ci --include=dev
+    - pip install --target .python_packages -r backend/requirements.txt
+build:
+  commands:
+    - npm --prefix frontend run build
+    - rm -rf frontend/node_modules
+run:
+  command: 'P="$(pwd)"; PYTHONPATH="${P%/}/.python_packages" exec python -m uvicorn --app-dir backend main:app --host 0.0.0.0 --port "${PORT:-8080}"'
+dev:
+  command: 'cd backend && .venv/bin/python -m uvicorn main:app --reload --host 127.0.0.1 --port 8080'
