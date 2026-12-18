@@ -33,7 +33,7 @@ def states(b: Backend) -> list[dict]:
         ), vers AS (
             SELECT STATE_KEY, COUNT(*) AS VERSIONS FROM {b.fq}.VERSION_PROVENANCE GROUP BY 1
         )
-        SELECT s.STATE_KEY, s.PROJECT, s.SERIAL, s.TF_VERSION, s.CREATED_AT, s.UPDATED_AT, s.UPDATED_BY,
+        SELECT s.STATE_KEY, s.PROJECT, s.SERIAL, s.CURRENT_VERSION_ID, s.TF_VERSION, s.CREATED_AT, s.UPDATED_AT, s.UPDATED_BY,
                COALESCE(i.RESOURCES, 0) AS RESOURCES, COALESCE(i.TYPES, 0) AS TYPES,
                COALESCE(v.VERSIONS, 0) AS VERSIONS,
                l.LOCK_ID, l.WHO AS LOCK_WHO, l.OPERATION AS LOCK_OPERATION,
@@ -191,6 +191,29 @@ def estate(b: Backend) -> dict:
     )
     for e in edges:
         e["via"] = parse_variant(e["via"])
+    return {"nodes": nodes, "edges": edges}
+
+
+def estate_graph(b: Backend, level: str = "resource") -> dict:
+    """Every state's current graph on one canvas: the current-version views, one query each."""
+    if level not in LEVELS:
+        raise ValueError(level)
+    nodes = query(
+        f"""
+        SELECT STATE_KEY, ID, LABEL, KIND, PARENT_ID, TYPE, PROVIDER, IDENTIFYING_ATTRIBUTES
+        FROM {b.fq}.GRAPH_NODES WHERE LEVEL = %s
+        """,
+        (level,),
+    )
+    for n in nodes:
+        n["identifying_attributes"] = parse_variant(n["identifying_attributes"])
+    edges = query(
+        f"""
+        SELECT STATE_KEY, SOURCE_ID, TARGET_ID, KIND, DANGLING
+        FROM {b.fq}.GRAPH_EDGES WHERE LEVEL = %s
+        """,
+        (level,),
+    )
     return {"nodes": nodes, "edges": edges}
 
 

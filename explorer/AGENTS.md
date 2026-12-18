@@ -36,6 +36,7 @@ user reopens one.
   (`snowflake_access.caller_connection` exists but isn't wired in).
 - **The app reads only the contract.** That is the snowstate views
   `VERSION_PROVENANCE`, `GRAPH_NODES_HISTORY`, `GRAPH_EDGES_HISTORY`,
+  `GRAPH_NODES`, `GRAPH_EDGES` (current versions: the estate Resources view),
   `GRAPH_STATES`, `CURRENT_INSTANCES` and `CURRENT_STATE_LINKS`, plus the
   tables `STATES`, `LOCKS` and `AUDIT_LOG`. Never decompress
   `STATE_VERSIONS.CONTENT_ZLIB`: attribute values can hold secrets, and

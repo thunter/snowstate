@@ -1,20 +1,135 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { ElementDefinition, StylesheetJson } from "cytoscape";
 import cytoscape from "../lib/cy";
 import { api, type StateRow } from "../api";
 import { projectColor, themeColors } from "../lib/colors";
-import { splitKey } from "../lib/tree";
+import { keysForSelection, splitKey } from "../lib/tree";
+import { estateView, stateOf } from "../lib/estate";
+import { GraphView, NodeInfo } from "./GraphDiff";
+import type { Core } from "cytoscape";
+
+export type EstateMode = "states" | "resources";
 
 interface Props {
   backend: string;
   states: StateRow[];
   poll: number | false;
+  mode: EstateMode;
+  /** Sidebar/chip selection: a state key, a prefix, or null for all. */
+  selection: string | null;
+  onMode: (m: EstateMode) => void;
+  onFocus: (sel: string | undefined) => void;
   onOpen: (key: string) => void;
+  onVersion: (key: string, versionId: string) => void;
+}
+
+export default function EstateMap(props: Props) {
+  const { states, mode, onMode } = props;
+  return (
+    <div>
+      <div className="page-title">
+        <h1>Estate map</h1>
+        <div className="seg" style={{ marginLeft: 8 }}>
+          <button className={mode === "states" ? "active" : ""} onClick={() => onMode("states")}>States</button>
+          <button className={mode === "resources" ? "active" : ""} onClick={() => onMode("resources")}>Resources</button>
+        </div>
+        <span className="muted">{states.length} states</span>
+      </div>
+      {mode === "resources" ? <EstateResources {...props} /> : <EstateStates {...props} />}
+    </div>
+  );
+}
+
+/** Every state's current resource graph on one canvas, or a focused few with their neighbours. */
+function EstateResources({ backend, states, poll, selection, onFocus, onOpen, onVersion }: Props) {
+  const q = useQuery({ queryKey: ["estate-graph", backend], queryFn: () => api.estateGraph(backend), refetchInterval: poll });
+  const projects = useMemo(() => states.map((s) => s.project), [states]);
+  const focusKeys = useMemo(() => keysForSelection(states, selection), [states, selection]);
+  const focus = useMemo(() => new Set(focusKeys), [focusKeys]);
+  const view = useMemo(() => (q.data ? estateView(q.data, focus) : null), [q.data, focus]);
+  const byKey = useMemo(() => new Map(states.map((s) => [s.state_key, s])), [states]);
+
+  const decorate = useCallback(
+    (cy: Core) => {
+      for (const s of states) {
+        const n = cy.getElementById(s.state_key);
+        if (!n.nonempty()) continue;
+        const color = projectColor(s.project, projects);
+        n.style({ "border-color": color, color, "background-color": color, "background-opacity": n.isParent() ? 0.06 : 0.2 });
+        if (!n.isParent()) n.addClass("neighbor");
+        if (s.lock_id) n.style({ "border-color": themeColors().lock, "border-width": 3 });
+      }
+    },
+    [states, projects],
+  );
+
+  const card = useCallback(
+    (node: Record<string, unknown>) => {
+      const key = stateOf(String(node.id));
+      const s = byKey.get(key);
+      return (
+        <NodeInfo node={node.kind === "state" ? { ...node, id: `${key}#(state)` } : node}>
+          <div className="muted mono" style={{ marginTop: 6 }}>{key}{s ? ` · #${s.serial}` : ""}</div>
+          <div className="actions">
+            <button className="btn" onClick={() => onOpen(key)}>Open timeline</button>
+            {s?.current_version_id && (
+              <button className="btn" onClick={() => onVersion(key, s.current_version_id!)}>Current version</button>
+            )}
+            {!focus.has(key) && (
+              <button className="btn" onClick={() => onFocus(key)}>Focus</button>
+            )}
+          </div>
+        </NodeInfo>
+      );
+    },
+    [byKey, focus, onFocus, onOpen, onVersion],
+  );
+
+  return (
+    <div>
+      <div className="chips">
+        <span className={`chip ${focus.size ? "" : "active"}`} onClick={() => onFocus(undefined)}>All</span>
+        {states.map((s) => (
+          <span
+            key={s.state_key}
+            className={`chip ${focus.has(s.state_key) && focus.size === 1 ? "active" : ""}`}
+            style={{ borderColor: projectColor(s.project, projects) }}
+            onClick={() => onFocus(s.state_key)}
+          >
+            {s.state_key}
+          </span>
+        ))}
+      </div>
+      <p className="muted" style={{ margin: "0 0 8px" }}>
+        {focus.size
+          ? `Showing ${focusKeys.join(", ")}${view?.neighbors.length ? `, with the states it reads or is read by collapsed: ${view.neighbors.join(", ")}` : ""}. Double-click a collapsed state to switch to it.`
+          : "Every state's current resources. Purple arrows are terraform_remote_state reads. Double-click a state to focus on it; click anything for its timeline or current version."}
+      </p>
+      {q.error && <div className="error">{String(q.error.message)}</div>}
+      {!view ? (
+        <div className="empty" style={{ minHeight: 300 }}>Loading the estate…</div>
+      ) : (
+        <GraphView
+          key={[...focus].join("|")}
+          diff={view.diff}
+          frame="fit"
+          tall
+          decorate={decorate}
+          renderCard={card}
+          onNodeDoubleTap={(id) => {
+            const key = stateOf(id);
+            if (byKey.has(key)) onFocus(key);
+          }}
+          title={focus.size ? [...focus].join(", ") : "Estate"}
+        />
+      )}
+    </div>
+  );
 }
 
 /** Every state as a node, sized by resources, with the remote-state reads between them. */
-export default function EstateMap({ backend, states, poll, onOpen }: Props) {
+function EstateStates({ backend, states, poll, onOpen }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const q = useQuery({ queryKey: ["estate", backend], queryFn: () => api.estate(backend), refetchInterval: poll });
   const projects = useMemo(() => states.map((s) => s.project), [states]);
@@ -128,13 +243,8 @@ export default function EstateMap({ backend, states, poll, onOpen }: Props) {
 
   return (
     <div>
-      <div className="page-title">
-        <h1>Estate map</h1>
-        <span className="muted">
-          {states.length} states · {q.data?.edges.length ?? 0} remote-state reads
-        </span>
-      </div>
       <p className="muted" style={{ marginTop: 4 }}>
+        {q.data?.edges.length ?? 0} remote-state reads.
         Arrows point from a state to the state it reads with <span className="mono">terraform_remote_state</span>. Node
         size is resource count; a double orange ring means the state is locked. Click a state to open its timeline.
       </p>

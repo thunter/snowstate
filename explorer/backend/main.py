@@ -112,6 +112,11 @@ def estate(backend: str | None = None):
     return queries.estate(db.resolve(backend))
 
 
+@app.get("/api/estate/graph")
+def estate_graph(backend: str | None = None, level: str = Query("resource", pattern="^(resource|instance)$")):
+    return queries.estate_graph(db.resolve(backend), level)
+
+
 @app.get("/api/inventory")
 def inventory(backend: str | None = None, q: str = "", limit: int = Query(500, ge=1, le=2000)):
     return {"rows": queries.inventory(db.resolve(backend), q, limit)}

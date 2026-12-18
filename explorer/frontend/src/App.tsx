@@ -5,7 +5,7 @@ import { usePolling, useHashState } from "./lib/hooks";
 import WorkspaceTree from "./components/WorkspaceTree";
 import TimelineView from "./components/TimelineView";
 import VersionPanel from "./components/VersionPanel";
-import EstateMap from "./components/EstateMap";
+import EstateMap, { type EstateMode } from "./components/EstateMap";
 import Inventory from "./components/Inventory";
 import Header from "./components/Header";
 
@@ -35,11 +35,11 @@ export default function App() {
 
   // First visit: open the most recently changed prefix so there's something to look at.
   useEffect(() => {
-    if (!hash.sel && states.length) {
+    if (!hash.sel && states.length && view === "timeline") {
       const latest = [...states].sort((a, b) => b.updated_at.localeCompare(a.updated_at))[0];
       setHash({ sel: latest.state_key.slice(0, latest.state_key.lastIndexOf("/")) || latest.state_key }, true);
     }
-  }, [hash.sel, states, setHash]);
+  }, [hash.sel, states, setHash, view]);
 
   const ready = backendsQ.data?.backends.find((b) => b.id === backend)?.ready;
 
@@ -85,7 +85,17 @@ export default function App() {
             </div>
           </div>
         ) : view === "estate" ? (
-          <EstateMap backend={backend} states={states} poll={poll} onOpen={(key) => setHash({ sel: key, view: "timeline" })} />
+          <EstateMap
+            backend={backend}
+            states={states}
+            poll={poll}
+            mode={(hash.emode as EstateMode) ?? "states"}
+            selection={hash.emode === "resources" ? hash.sel ?? null : null}
+            onMode={(m) => setHash({ emode: m === "states" ? undefined : m, sel: m === "resources" ? undefined : hash.sel })}
+            onFocus={(sel) => setHash({ sel })}
+            onOpen={(key) => setHash({ sel: key, view: "timeline", emode: undefined })}
+            onVersion={(key, v) => setHash({ sel: key, view: "timeline", emode: undefined, v, cmp: undefined })}
+          />
         ) : view === "inventory" ? (
           <Inventory backend={backend} onOpen={(key) => setHash({ sel: key, view: "timeline" })} />
         ) : (

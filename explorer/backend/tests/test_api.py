@@ -126,3 +126,17 @@ def test_versions_follow_write_order_even_when_serials_repeat():
     detail = get(f"/api/versions/{restore['version_id']}", backend=DEMO)
     prev = vs[vs.index(restore) - 1]
     assert detail["previous_version_id"] == prev["version_id"]
+
+
+def test_estate_graph_covers_every_current_state(demo_states):
+    g = get("/api/estate/graph", backend=DEMO)
+    state_nodes = {n["id"] for n in g["nodes"] if n["kind"] == "state"}
+    assert state_nodes == set(demo_states)
+    ids = {n["id"] for n in g["nodes"]}
+    reads = [e for e in g["edges"] if e["kind"] == "reads state"]
+    # Cross-state reads land on the target state's own node, which is on the canvas.
+    assert reads and all(e["target_id"] in state_nodes for e in reads)
+    assert all(e["source_id"] in ids for e in g["edges"])
+    assert all(s["current_version_id"] for s in demo_states.values())
+    inst = get("/api/estate/graph", backend=DEMO, level="instance")
+    assert len(inst["nodes"]) > len(g["nodes"])

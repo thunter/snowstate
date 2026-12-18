@@ -12,6 +12,7 @@ export interface StateRow {
   state_key: string;
   project: string;
   serial: number;
+  current_version_id: string | null;
   tf_version: string | null;
   created_at: string;
   updated_at: string;
@@ -125,6 +126,11 @@ export interface Estate {
   edges: { source: string; target: string; backend: string; target_in_graph: boolean; reads: number; via: string[] }[];
 }
 
+export interface EstateGraph {
+  nodes: (GraphNode & { state_key: string })[];
+  edges: (GraphEdge & { state_key: string })[];
+}
+
 export interface InventoryRow {
   state_key: string;
   project: string;
@@ -171,6 +177,7 @@ export const api = {
   diff: (backend: string, to: string, from?: string | null, level = "instance") =>
     get<Diff>("diff", { backend, to, from: from ?? undefined, level }),
   estate: (backend: string) => get<Estate>("estate", { backend }),
+  estateGraph: (backend: string) => get<EstateGraph>("estate/graph", { backend, level: "instance" }),
   inventory: (backend: string, q: string) => get<{ rows: InventoryRow[] }>("inventory", { backend, q }),
   whoami: () => get<{ user: string; role: string; account: string }>("whoami"),
 };

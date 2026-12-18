@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { StateRow, Version, Diff } from "../api";
+import type { StateRow, Version, Diff, GraphNode } from "../api";
 import { buildTree, keysForSelection, splitKey } from "./tree";
 import { changeRadius, commitUrl, shortRef, versionKind, auditMarkers } from "./timeline";
 import { displayName, toElements } from "./graph";
@@ -114,5 +114,32 @@ describe("graph elements", () => {
     expect(displayName({ identifying_attributes: { input: { name: "B" } } })).toBe("B");
     expect(displayName({ identifying_attributes: { name: "N" } })).toBe("N");
     expect(displayName({ identifying_attributes: null })).toBeNull();
+  });
+});
+
+import { estateView, stateOf } from "./estate";
+
+describe("estate view", () => {
+  const n = (id: string, kind: GraphNode["kind"] = "resource", parent: string | null = null) =>
+    ({ id, label: id, kind, parent_id: parent, type: null, provider: null, identifying_attributes: null, state_key: stateOf(id) }) as never;
+  const e = (s: string, t: string, kind = "dependency") => ({ source_id: s, target_id: t, kind, dangling: false, state_key: stateOf(s) }) as never;
+  const g = {
+    nodes: [n("net", "state"), n("net#vpc", "resource", "net"), n("app", "state"), n("app#svc", "resource", "app"), n("db", "state"), n("db#x", "resource", "db")],
+    edges: [e("app#svc", "net", "reads state"), e("db#x", "app", "reads state"), e("net#vpc", "net", "contains")],
+  };
+
+  it("shows everything with no focus", () => {
+    const v = estateView(g, new Set());
+    expect(v.diff.nodes).toHaveLength(6);
+    expect(v.neighbors).toEqual([]);
+  });
+
+  it("collapses the states the focus reads and the states that read it", () => {
+    const v = estateView(g, new Set(["app"]));
+    expect(v.neighbors).toEqual(["db", "net"]);
+    const ids = v.diff.nodes.map((x) => x.id).sort();
+    expect(ids).toEqual(["app", "app#svc", "db", "net"]); // neighbours collapsed: no db#x / net#vpc
+    const reads = v.diff.edges.map((x) => `${x.source_id}>${x.target_id}`).sort();
+    expect(reads).toEqual(["app#svc>net", "db>app"]); // the read into the focus starts at the neighbour
   });
 });
