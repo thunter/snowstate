@@ -42,3 +42,7 @@ _Avoid_: Remote state, cross-stack reference
 **Provenance**:
 Where a state version came from: the repository, commit and run that wrote it, when they are known.
 _Avoid_: Origin, lineage (Terraform already uses lineage for something else)
+
+**Explorer**:
+The read-only web UI over an Install's Inventory, history and locks. It sees only what the reader role sees, never state itself.
+_Avoid_: Frontend, UI, dashboard, console

@@ -919,6 +919,7 @@ Complete them in order, except that a Deferred milestone doesn't block later one
 | M7 | **DEFERRED: `terraform-provider-snowstate` (Pluggable State Storage).** Not planned. Revisit if `state_store` reaches a stable Terraform release, and re-check the pinned alpha in §14.2 first. | §14.2 acceptance passes, and the CI job is non-blocking. |
 | M8 | **One-command install.** The Seed, the Foundation, `snowstate seed`, `snowstate install`, teardown, the recovery runbook, and removing `bootstrap.sql` (§8.5, §10). | The full flow works on a test Install from an empty start, all three recovery drills pass, teardown leaves nothing behind, and CI checks the Foundation on Terraform and OpenTofu. |
 | M9 | **Inventory.** Instances, Dependencies, identifying attributes, outputs, links between states and Provenance captured on every write; `GRAPH_NODES` and `GRAPH_EDGES`; `snowstate inventory rebuild` (§6.2.1). Not required for v1.0. | Real Terraform writes a stack through the sidecar and every Inventory and graph view shows it, a seeded sensitive value appears nowhere in them, the reader role reads the views and none of the tables, `STATE_RESOURCES` keeps its columns, `inventory rebuild` fills in a version written before extraction was on, restores carry Inventory, `gc` removes it, and a state that can't be extracted is still saved. |
+| M10 | **Explorer.** The read-only web UI moves into `explorer/`, reads views only, runs on SAR (`snowstate install --explorer`) or locally (§14.4). | The §14.4 acceptance passes. |
 
 The M1–M6 acceptance criteria also include the G7 requirements: `TestImportBoundaries` passes, every frontend goes through `pkg/snowstate/service`, keys follow §4.2, and `LOCKS` follows §6.1.
 
@@ -956,10 +957,74 @@ The M1–M6 acceptance criteria also include the G7 requirements: `TestImportBou
 
 ### 14.3 Definition of done (v1.0)
 
-- Every M0–M6.5 and M8 acceptance criterion above is met (M7 isn't required for v1.0), and no TODOs remain in code paths for §4.3.
+- Every M0–M6.5, M8 and M10 acceptance criterion above is met (M7 isn't required for v1.0), and no TODOs remain in code paths for §4.3.
 - E2E passes for Terraform 1.5.x, the latest Terraform 1.x, and the latest OpenTofu.
 - Integration passes on a real Snowflake account in hybrid mode.
 - Documentation is complete, and `decisions.md` lists all VERIFY outcomes.
+
+### 14.4 M10: Explorer
+
+**Context:** Explorer is the read-only web UI over an Install's Inventory, history and locks: a React and TypeScript UI served by a Python FastAPI server. It began as a separate project and moves into this repo. ADR 0001 explains why snowstate never creates the integration Explorer's build may need. Everything here is read-only. Unlock, restore and tokens stay in the CLI.
+
+**Repo.**
+- Explorer lives in `explorer/`, with its history, and follows snowstate's release tag. It has no version of its own.
+- CI runs the Python lint and `pytest`, and the TypeScript type check and build, only when `explorer/` changes.
+- The demo generator moves to `explorer/demo-data/`. It backdates versions by writing snowstate's tables directly, so it refuses any database whose name doesn't mark it as demo or dev.
+
+**Views only.**
+- Explorer reads views and never a table.
+- It finds backends with `SHOW VIEWS LIKE 'VERSION_PROVENANCE' IN ACCOUNT`, and lists whatever its role can see.
+- Migration 0003 adds three views, which the reader role's future grant covers:
+
+  | View | Shows | Leaves out |
+  |---|---|---|
+  | `STATE_SUMMARY` | Every column of `STATES` | Nothing |
+  | `LOCK_SUMMARY` | `STATE_KEY`, `SOURCE`, `OPERATION`, `WHO`, `TF_VERSION`, `LOCK_CREATED`, `ACQUIRED_AT`, `ACQUIRED_BY`, and `LOCK_REF`, a SHA-256 of `LOCK_ID` | `LOCK_ID`, `INFO`, `LOCK_PATH`, `LOCK_INFO` |
+  | `AUDIT_EVENTS` | `EVENT_ID`, `EVENT_TIME`, `PRINCIPAL`, `ACTION`, `STATE_KEY`, `VERSION_ID`, `LOCK_REF`, `RESULT`, `HTTP_STATUS`, and `RUN_URL` and `REPOSITORY` from `DETAIL` | `REMOTE_ADDR`, `LOCK_ID`, the rest of `DETAIL` |
+
+  - Lock IDs are swapped for a hash: Explorer only needs to match them up, and a reader has no use for the ID itself.
+  - Free-text lock fields and the rest of `DETAIL` are left out because they can hold anything, including a removed lock's full JSON.
+  - In `schema_per_project`, the three views are also combined in `CONTROL`, as D93 describes.
+
+**Running it.** One server, two ways to run it.
+
+| | SAR | Local |
+|---|---|---|
+| Where | The Install's account, on serverless compute | The user's own computer. No container image, because `externalbrowser` needs the browser on the same machine |
+| Sign-in | Snowflake sign-on | `externalbrowser` |
+| Reads as | Its own role, `<DB>_EXPLORER`, granted `<DB>_READER` (owner's rights) | The person's own role, which needs `<DB>_READER` (caller's rights) |
+| Started by | `snowstate install --explorer` | `uv run` in `explorer/`. Python and `uv` are stated requirements |
+
+- On SAR, anyone who can open the app sees every state in the Install. That's acceptable because the reader views are safe to share.
+- The SAR deployment's one-hour minimum charge when it starts from idle is documented.
+
+**Deployment.**
+- `snowstate install --database <DB> --explorer` adds Explorer to an Install. It's optional, and safe to re-run like `install`.
+- The Foundation, through Terraform with its state in snowstate, owns the role `<DB>_EXPLORER` (granted `<DB>_READER`), the schema `<DB>.EXPLORER`, and the grants SAR needs.
+- SAR's own tooling deploys the app. snowstate runs it and never reimplements it. The Terraform provider has no resource for app services, and running raw SQL through `snowflake_execute` would hide drift.
+- Each step is documented as a command to run by hand.
+
+**Build access (ADR 0001).** Explorer follows SAR's documented build. `snow app deploy` uploads the source, and Snowflake runs the `app.yml` steps itself: `npm ci`, `pip install` into `.python_packages`, and `npm run build`. Nothing is built on the deployer's computer or in snowstate's release. Snowflake's remote build already allows npm, and the docs don't say whether it allows PyPI.
+- **Default:** no integration. VERIFY that the remote build reaches PyPI without `build_eai`, and record the result and the CPU type if it shows.
+- **If PyPI is blocked, or the owner requires a mirror:** `snowstate seed --explorer-build [--hosts …]` prints SQL for a narrow network rule (PyPI's hosts by default, or the owner's mirror), an integration over it, and `USAGE` for `<DB>_EXPLORER`. The owner reviews it and runs it.
+
+`install --explorer --build-integration <name>` sets `build_eai`. snowstate never needs `CREATE INTEGRATION`, and the Seed doesn't change.
+
+**SAR status.** SAR for Python is a preview feature on serverless compute, which the docs say. Explorer is optional, so v1.0 doesn't depend on it for storing state. `<DB>_EXPLORER` deploys the app, because the role that first deploys it owns it.
+
+**Cleanup.** The dev account's hand-run setup is replaced: `SNOWSTATE_APP_DEV` loses its table grants, and `sql/00_accountadmin_setup.sql` is deleted.
+
+**Acceptance:**
+- **Views:** Explorer reads no table. A role holding only `<DB>_READER` sees the timeline, locks, audit overlay, graphs and Inventory. Tests check that the new views expose no lock ID, free text or address.
+- **SAR:** `install --explorer` deploys Explorer to a test Install from an empty start, a re-run changes nothing, and teardown removes Explorer.
+- **Local:** Explorer runs locally with `externalbrowser` against the same Install.
+- **Build access:** the PyPI VERIFY result is recorded, and `--build-integration` works with the SQL `seed --explorer-build` prints.
+- **Gate:** CI is green, including the Explorer checks.
+
+**Deferred:**
+- A Native App, until Explorer is distributed to accounts that aren't the owner's.
+- Caller's rights on SAR, until there are protected workspaces that need the person's own role to view.
+- A Go server, only if users push back on needing Python.
 
 ---
 

@@ -648,3 +648,11 @@ migrations only, not the combined views it would rebuild.
 cleanup left no `IT_INSTALL_%` database, role or warehouse. The three recovery drills are not run again: #10 ran them on
 the same Foundation code, which the embedded copy is tested to match, and they need `ACCOUNTADMIN`. Re-run them if the
 Foundation's roles or grants change.
+
+**D95. Explorer becomes M10 (design interview, 2026-12-19).** The read-only web UI moves into this repo as `explorer/`
+and is required for v1.0 (§14.4). It reads views only. Before this, its setup granted `SELECT` on every table, which
+let its role read inline state bodies. It runs on SAR with owner's rights, or locally with `externalbrowser` and the
+person's own role. `install --explorer` deploys it: Terraform owns the objects around it, and SAR's own tooling deploys
+the app, because the provider has no resource for app services. Snowflake builds the app remotely, as SAR documents;
+an integration for that build is the account owner's choice, and snowstate never creates one (ADR 0001).
+Deferred: a Native App, caller's rights on SAR (until there are protected workspaces), and a Go server.
