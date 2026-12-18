@@ -52,10 +52,32 @@ views) are listed but flagged "needs migration 0003"; `snowstate migrate` fixes
 that.
 The default is `SNOWSTATE_DEFAULT_BACKEND` in `app.yml`.
 
-## Local development
+## Run it on your computer
 
 ```bash
-# API on :8080, using your snow CLI connection
+cd explorer
+uv run local.py --account ORG-ACCOUNT --user YOU [--role ROLE] [--warehouse WH]
+```
+
+Then open http://127.0.0.1:8080. Your browser opens once to sign you in to Snowflake (`externalbrowser`), and Explorer
+reads as you, with your own role, so it shows every snowstate backend that role can see. A role that sees none gets a
+message naming the grant it needs: an Install's reader role, `<DB>_READER`.
+
+- **Requirements:** Python 3.13 or later and [`uv`](https://docs.astral.sh/uv/). The first run also builds the UI, which
+  needs Node.js 22 or later and npm.
+- **Local only:** Explorer listens on `127.0.0.1` and has no option to listen anywhere else. This is the only way to run
+  it outside Snowflake; there is no container image, because browser sign-in needs the browser on the same machine. To
+  share Explorer, deploy it on SAR (`snowstate install --explorer`).
+- **One connection:** each connection would need its own browser sign-in, so local Explorer uses one, and requests take
+  turns. Where your account allows ID-token caching, a restart doesn't ask you to sign in again; the token is kept in
+  your operating system's credential store, so other programs running as you could reuse that session until it expires.
+- **Warehouse:** queries need one. Pass `--warehouse`, or set a default warehouse on your user.
+- **Other names refused:** it answers only requests addressed to `127.0.0.1` or `localhost`.
+
+## Developing Explorer
+
+```bash
+# API on :8080, using a snow CLI connection (key pair or similar, so no browser)
 cd backend && uv venv --python 3.13 .venv && uv pip install --python .venv/bin/python -r requirements.txt pytest httpx
 SNOWFLAKE_CONNECTION_NAME=snowstate_dev .venv/bin/python -m uvicorn main:app --reload --port 8080
 

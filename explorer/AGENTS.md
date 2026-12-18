@@ -15,8 +15,9 @@ rules apply here too. Run, test and deploy commands are in `README.md`.
   to run the app locally.
 - The one-off ACCOUNTADMIN script `sql/00_accountadmin_setup.sql` **has been
   run** on the dev account. M10 replaces it and deletes it (#40).
-- Lint with `uvx ruff@0.17.8 check backend demo-data` (rules in `ruff.toml`).
+- Lint with `uvx ruff@0.17.8 check backend demo-data local.py` (rules in `ruff.toml`).
   The demo generator refuses any database not marked demo or dev.
+- Run locally with `uv run local.py --account ... --user ...` (externalbrowser, your own role, 127.0.0.1 only).
 
 ## Decisions and why
 

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Run Explorer on your own computer with `uv run local.py --account … --user …`: browser sign-in, your own role, and
+  `127.0.0.1` only.
 - Migration 0003 adds `STATE_SUMMARY`, `LOCK_SUMMARY` and `AUDIT_EVENTS`, so a reader sees states, locks and the audit
   log without any table. Locks are named by a hash of their ID. Explorer now reads views only.
 - Explorer, the read-only web UI, now lives in `explorer/`, with its own CI checks that run when it changes. Its demo

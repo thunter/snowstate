@@ -1,8 +1,9 @@
 """Snowflake connections for this app. Server code only.
 
-Owner's rights by default (v1): every viewer sees every state in the chosen
-backend. The caller's-rights helpers are here so switching later is a call-site
-change; see SNOWSTATE_RIGHTS in config.py.
+On SAR, owner's rights: every viewer reads as the app's service role. Run
+locally (local.py), the "owner" is the person signed in through the browser,
+so Explorer reads with their own role. The caller's-rights helpers are here so
+switching SAR later is a call-site change; see SNOWSTATE_RIGHTS in config.py.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ import contextlib
 import os
 import queue
 import threading
+from collections.abc import Mapping
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -49,9 +51,30 @@ def _service_params() -> dict:
     return params
 
 
+# Set by local.py: the account and user to sign in as through the browser.
+LOCAL_ENV = {
+    "account": "SNOWSTATE_EXPLORER_ACCOUNT",
+    "user": "SNOWSTATE_EXPLORER_USER",
+    "role": "SNOWSTATE_EXPLORER_ROLE",
+    "warehouse": "SNOWSTATE_EXPLORER_WAREHOUSE",
+}
+
+
+def local_params(env: Mapping[str, str]) -> dict:
+    """Your own sign-in through the browser, for Explorer run on your computer.
+    The ID token is cached where the account allows it, so restarts don't ask again."""
+    params = {k: env[v] for k, v in LOCAL_ENV.items() if env.get(v)}
+    params["authenticator"] = "externalbrowser"
+    params["client_store_temporary_credential"] = True
+    return params
+
+
 def owner_connection():
-    """Owner's rights: the app's service identity in a container, your own connection locally."""
+    """The app's service identity in a container. On your computer it is you:
+    a browser sign-in when local.py started the app, else a named connection."""
     if not in_container():
+        if os.environ.get(LOCAL_ENV["account"]):
+            return snowflake.connector.connect(**local_params(os.environ))
         # SNOWFLAKE_CONNECTION_NAME picks a named connection; otherwise the default one.
         name = os.environ.get("SNOWFLAKE_CONNECTION_NAME")
         return snowflake.connector.connect(connection_name=name) if name else snowflake.connector.connect()

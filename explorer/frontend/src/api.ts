@@ -170,7 +170,7 @@ async function get<T>(path: string, params: Record<string, string | undefined> =
 }
 
 export const api = {
-  backends: () => get<{ default: string | null; backends: BackendInfo[] }>("backends"),
+  backends: () => get<{ default: string | null; backends: BackendInfo[]; hint?: string }>("backends"),
   states: (backend: string) => get<{ states: StateRow[] }>("states", { backend }),
   timeline: (backend: string, keys: string[]) => get<Timeline>("timeline", { backend, keys: keys.join(",") }),
   version: (backend: string, id: string) => get<VersionDetail>(`versions/${encodeURIComponent(id)}`, { backend }),

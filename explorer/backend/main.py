@@ -31,13 +31,21 @@ MAX_KEYS = 50
 
 @app.exception_handler(db.UnknownBackend)
 def _unknown(_req, exc):
-    return JSONResponse({"detail": f"Unknown backend {exc}"}, status_code=404)
+    return JSONResponse(
+        {
+            "detail": f"Unknown backend {exc}, or this role can't see it: it needs that Install's reader role, <DB>_READER."
+        },
+        status_code=404,
+    )
 
 
 @app.exception_handler(db.NotReady)
 def _not_ready(_req, exc):
     return JSONResponse(
-        {"detail": f"Backend {exc} needs snowstate migration 0003 (Explorer views): run snowstate migrate."},
+        {
+            "detail": f"Backend {exc} has no Explorer views this role can read: run snowstate migrate (migration "
+            "0003), or grant the role that Install's reader role, <DB>_READER."
+        },
         status_code=409,
     )
 
@@ -47,7 +55,11 @@ def _snowflake(_req, exc):
     # Log the detail; send a plain message, never Snowflake's text, which can quote SQL.
     log.exception("snowflake error")
     errno = getattr(exc, "errno", None)
-    msg = "The app's role can't read that object." if errno == 2003 else "Snowflake query failed."
+    msg = (
+        "This role can't read that object: it needs the Install's reader role, <DB>_READER."
+        if errno == 2003
+        else "Snowflake query failed."
+    )
     return JSONResponse({"detail": msg, "errno": errno}, status_code=502)
 
 
@@ -66,10 +78,17 @@ def healthz():
 @app.get("/api/backends")
 def backends(refresh: bool = False):
     found = db.discover(refresh=refresh)
-    return {
+    body = {
         "default": db.default_backend_id(),
         "backends": [{"id": b.id, "database": b.database, "schema": b.schema, "ready": b.ready} for b in found],
     }
+    if not found:
+        role = db.query("SELECT CURRENT_ROLE() AS R")[0]["r"]
+        body["hint"] = (
+            f"Role {role} can see no snowstate backend. Ask for an Install's reader role, <DB>_READER, "
+            "which grants USAGE on the backend's schema and SELECT on its views."
+        )
+    return body
 
 
 @app.get("/api/states")

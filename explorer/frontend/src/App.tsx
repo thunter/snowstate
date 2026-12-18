@@ -71,7 +71,7 @@ export default function App() {
           <div className="empty">
             <div>
               <h2>No snowstate backends visible</h2>
-              <p>Grant this app's role SELECT on a snowstate schema to see it here.</p>
+              <p>{backendsQ.data?.hint ?? "Grant this role an Install's reader role, <DB>_READER, to see its backend here."}</p>
             </div>
           </div>
         ) : ready === false ? (
@@ -79,8 +79,9 @@ export default function App() {
             <div>
               <h2>{backend} needs an upgrade</h2>
               <p>
-                This backend predates snowstate's Inventory. Run <span className="mono">snowstate migrate</span> (and{" "}
-                <span className="mono">snowstate inventory rebuild</span>) to enable the timeline and graph.
+                This role can't read the views Explorer needs. Either the backend predates them (run{" "}
+                <span className="mono">snowstate migrate</span> for migration 0003), or the role lacks the Install's
+                reader role, <span className="mono">&lt;DB&gt;_READER</span>.
               </p>
             </div>
           </div>

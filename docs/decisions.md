@@ -677,3 +677,16 @@ random UUIDs and an ID alone grants nothing without writer rights. VERIFY: Explo
 stand-in role holding only `USAGE` on the schemas and `SELECT` on their views (the dev backends aren't part of an
 Install, so there is no `<DB>_READER` to use; #37 proves Explorer with the real one), and none of the 13 views shows a sensitive output's value after a
 real Terraform and OpenTofu apply.
+
+**D98. Explorer on your own computer (#35).** `uv run local.py --account … --user …` in `explorer/` signs in with
+`externalbrowser` and reads with the person's own role (caller's rights). It binds `127.0.0.1` and offers no option to
+bind anywhere else. It keeps one connection, because each would need its own browser sign-in, and asks the connector to
+cache the ID token, which only takes effect where the account allows it. `explorer/pyproject.toml` lists the same
+dependencies as `backend/requirements.txt`, which SAR's build installs, and a test keeps them equal. The first run builds
+the UI, so Node.js 22 and npm are needed too, which the ticket's "Python and `uv`" left out: the README says so. When a
+role sees no backend, the API names the role and the `<DB>_READER` grant it lacks; a hidden backend, a backend
+without readable Explorer views, and a denied read name that grant too. It refuses any Host other than `127.0.0.1` or
+`localhost` against DNS rebinding, clears `SNOWSTATE_EXPLORER_*` left in the shell, and rebuilds the UI when its
+sources are newer than the build. The cached ID token sits in the OS credential store, which the README says. VERIFY: the launcher serves on
+127.0.0.1 only (checked with `lsof`); a browser sign-in itself needs a person at the browser, so it is left for the owner
+to confirm.

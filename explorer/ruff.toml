@@ -2,7 +2,7 @@
 required-version = "==0.17.8"
 target-version = "py313"
 line-length = 120
-src = ["backend", "demo-data"]
+src = [".", "backend", "demo-data"]
 
 [lint]
 # Ruff 0.17's default rule set, which Explorer was written against.
