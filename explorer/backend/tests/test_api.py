@@ -5,6 +5,7 @@ example snowstate_dev). Needs the demo data from demo-data/generate.sh in TF_STA
 """
 
 import os
+import re
 
 import pytest
 from fastapi.testclient import TestClient
@@ -43,7 +44,7 @@ def test_backends_lists_ready_and_old():
 def test_old_backend_is_flagged_not_broken():
     r = c.get("/api/states", params={"backend": OLD})
     assert r.status_code == 409
-    assert "migration 0002" in r.json()["detail"]
+    assert "migration 0003" in r.json()["detail"]
 
 
 @pytest.mark.parametrize("bad", ["X.Y; DROP TABLE STATES", 'TF_STATE_DEV."DEMO_BACKEND"', "INFORMATION_SCHEMA.TABLES"])
@@ -83,7 +84,9 @@ def test_restore_is_visible():
 
 
 def test_abandoned_lock(demo_states):
-    assert demo_states["apps/ingest/prod"]["lock_id"]
+    assert re.fullmatch(r"[0-9a-f]{64}", demo_states["apps/ingest/prod"]["lock_ref"]), (
+        "a lock is named by a hash, not its ID"
+    )
     locks = get("/api/locks", backend=DEMO)["locks"]
     assert [l["state_key"] for l in locks] == ["apps/ingest/prod"]
 

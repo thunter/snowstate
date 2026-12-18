@@ -45,7 +45,7 @@ export default function Timeline({ keys, data, selected, showAudit, onSelect }: 
   }, [keys, data.versions]);
 
   const markers = useMemo(
-    () => auditMarkers(data.events, new Set(data.locks.map((l) => l.lock_id))),
+    () => auditMarkers(data.events, new Set(data.locks.map((l) => l.lock_ref))),
     [data.events, data.locks],
   );
 
@@ -156,7 +156,7 @@ export default function Timeline({ keys, data, selected, showAudit, onSelect }: 
 
       // Open locks: a bar from acquisition to now.
       const locks = data.locks.filter((l) => keys.includes(l.state_key));
-      const lockSel = lockG.selectAll<SVGGElement, Lock>("g").data(locks, (l) => l.lock_id).join((enter) => {
+      const lockSel = lockG.selectAll<SVGGElement, Lock>("g").data(locks, (l) => l.lock_ref).join((enter) => {
         const g = enter.append("g");
         g.append("rect").attr("class", "lock-bar").attr("rx", 4);
         g.append("text").attr("class", "lock-label");

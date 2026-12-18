@@ -48,17 +48,17 @@ export interface Marker {
   event: AuditEvent;
 }
 
-export function auditMarkers(events: AuditEvent[], openLockIds: Set<string>): Marker[] {
-  // lock_id -> whether a version was written under it
+export function auditMarkers(events: AuditEvent[], openLockRefs: Set<string>): Marker[] {
+  // lock_ref -> whether a version was written under it
   const wrote = new Set<string>();
-  for (const e of events) if (e.action === "PUT" && e.lock_id && e.result === "OK") wrote.add(e.lock_id);
+  for (const e of events) if (e.action === "PUT" && e.lock_ref && e.result === "OK") wrote.add(e.lock_ref);
   const out: Marker[] = [];
   for (const e of events) {
     const base = { time: new Date(e.event_time), state_key: e.state_key, event: e };
     if (e.result !== "OK") out.push({ ...base, kind: "failed" });
     else if (e.action === "FORCE_UNLOCK") out.push({ ...base, kind: "force-unlock" });
-    else if (e.action === "LOCK" && e.lock_id && openLockIds.has(e.lock_id)) out.push({ ...base, kind: "abandoned" });
-    else if (e.action === "LOCK" && e.lock_id && !wrote.has(e.lock_id)) out.push({ ...base, kind: "lock" });
+    else if (e.action === "LOCK" && e.lock_ref && openLockRefs.has(e.lock_ref)) out.push({ ...base, kind: "abandoned" });
+    else if (e.action === "LOCK" && e.lock_ref && !wrote.has(e.lock_ref)) out.push({ ...base, kind: "lock" });
   }
   return out;
 }

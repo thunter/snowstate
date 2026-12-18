@@ -117,7 +117,7 @@ func TestTheReaderRoleSeesViewsAndNoTables(t *testing.T) {
 
 	conn := readerRole(t, schema)
 	views, _ := objects(t, schema)
-	for _, want := range inventoryViews {
+	for _, want := range readerViews {
 		assert.Contains(t, views, want)
 	}
 	assertReaderSeesOnlyViews(t, conn, schema)

@@ -14,9 +14,7 @@ rules apply here too. Run, test and deploy commands are in `README.md`.
   idle billing minimum, because this is a personal account. For now they prefer
   to run the app locally.
 - The one-off ACCOUNTADMIN script `sql/00_accountadmin_setup.sql` **has been
-  run** on the dev account. M10 replaces it and deletes it (#40). Until #34,
-  the app still reads the `STATES`, `LOCKS` and `AUDIT_LOG` tables, which M10
-  replaces with views.
+  run** on the dev account. M10 replaces it and deletes it (#40).
 - Lint with `uvx ruff@0.17.8 check backend demo-data` (rules in `ruff.toml`).
   The demo generator refuses any database not marked demo or dev.
 
@@ -37,19 +35,19 @@ user reopens one.
 - **Read-only, owner's rights.** No unlock, restore or token actions; those
   stay in the snowstate CLI. Caller's rights is possible later
   (`snowflake_access.caller_connection` exists but isn't wired in).
-- **The app reads only the contract.** That is the snowstate views
+- **The app reads only the contract: reader views, never a table.** That is
   `VERSION_PROVENANCE`, `GRAPH_NODES_HISTORY`, `GRAPH_EDGES_HISTORY`,
   `GRAPH_NODES`, `GRAPH_EDGES` (current versions: the estate Resources view),
-  `GRAPH_STATES`, `CURRENT_INSTANCES` and `CURRENT_STATE_LINKS`, plus the
-  tables `STATES`, `LOCKS` and `AUDIT_LOG`. Never decompress
-  `STATE_VERSIONS.CONTENT_ZLIB`: attribute values can hold secrets, and
-  snowstate deliberately keeps only identifying attributes.
+  `GRAPH_STATES`, `CURRENT_INSTANCES`, `CURRENT_STATE_LINKS`, and from
+  migration 0003 `STATE_SUMMARY`, `LOCK_SUMMARY` and `AUDIT_EVENTS`.
+  `tests/test_views_only.py` enforces it. A lock is named by `LOCK_REF`, a hash
+  of its ID; the ID itself never reaches the app.
 - **"Changed" means structural change.** An object was added or removed, or its
   identifying attributes or parent changed. The UI labels it that way, never as
   a plan diff.
 - **Backends are discovered, not configured.** The app looks for schemas
-  containing `STATE_VERSIONS`. Without the `GRAPH_NODES_HISTORY` view a backend
-  counts as "not ready" (migration 0002 missing) and gets a 409. A backend id
+  with the `STATE_RESOURCES` view. Without the `AUDIT_EVENTS` view a backend
+  counts as "not ready" (migration 0003 missing) and gets a 409. A backend id
   only reaches SQL after matching the discovered list, quoted. Keep that
   allow-list: it is the injection guard.
 - **Home screen:** a workspace tree (project > prefix > workspace) leading to

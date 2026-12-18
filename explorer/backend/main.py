@@ -36,7 +36,10 @@ def _unknown(_req, exc):
 
 @app.exception_handler(db.NotReady)
 def _not_ready(_req, exc):
-    return JSONResponse({"detail": f"Backend {exc} needs snowstate migration 0002 (Inventory)."}, status_code=409)
+    return JSONResponse(
+        {"detail": f"Backend {exc} needs snowstate migration 0003 (Explorer views): run snowstate migrate."},
+        status_code=409,
+    )
 
 
 @app.exception_handler(snowflake.connector.errors.Error)

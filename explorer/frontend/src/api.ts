@@ -20,7 +20,7 @@ export interface StateRow {
   resources: number;
   types: number;
   versions: number;
-  lock_id: string | null;
+  lock_ref: string | null;
   lock_who: string | null;
   lock_operation: string | null;
   lock_acquired_at: string | null;
@@ -65,14 +65,14 @@ export interface AuditEvent {
   action: string;
   state_key: string;
   version_id: string | null;
-  lock_id: string | null;
+  lock_ref: string | null;
   result: string;
   http_status: number | null;
 }
 
 export interface Lock {
   state_key: string;
-  lock_id: string;
+  lock_ref: string;
   source: string | null;
   operation: string | null;
   who: string | null;

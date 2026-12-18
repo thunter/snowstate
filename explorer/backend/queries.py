@@ -3,9 +3,9 @@
 Versions are ordered by write time, never by serial: a restore copies the
 old state byte for byte, serial included, so serials repeat after one.
 
-Reads only the snowstate views (VERSION_PROVENANCE, GRAPH_*_HISTORY,
-CURRENT_*) plus STATES, LOCKS and AUDIT_LOG. Never the state bodies, so no
-attribute values beyond snowstate's identifying allowlist reach the UI.
+Reads only snowstate's reader views, never a table (SPEC §14.4), so a role
+holding only the reader role sees everything and no query reaches a state
+body. A lock is named by LOCK_REF, a hash of its ID, never the ID itself.
 Every value is bound; the only interpolation is the backend's quoted name,
 which db.resolve has already matched against the discovered list.
 """
@@ -36,12 +36,12 @@ def states(b: Backend) -> list[dict]:
         SELECT s.STATE_KEY, s.PROJECT, s.SERIAL, s.CURRENT_VERSION_ID, s.TF_VERSION, s.CREATED_AT, s.UPDATED_AT, s.UPDATED_BY,
                COALESCE(i.RESOURCES, 0) AS RESOURCES, COALESCE(i.TYPES, 0) AS TYPES,
                COALESCE(v.VERSIONS, 0) AS VERSIONS,
-               l.LOCK_ID, l.WHO AS LOCK_WHO, l.OPERATION AS LOCK_OPERATION,
+               l.LOCK_REF, l.WHO AS LOCK_WHO, l.OPERATION AS LOCK_OPERATION,
                l.ACQUIRED_AT AS LOCK_ACQUIRED_AT, l.ACQUIRED_BY AS LOCK_ACQUIRED_BY
-        FROM {b.fq}.STATES s
+        FROM {b.fq}.STATE_SUMMARY s
         LEFT JOIN inst i ON i.STATE_KEY = s.STATE_KEY
         LEFT JOIN vers v ON v.STATE_KEY = s.STATE_KEY
-        LEFT JOIN {b.fq}.LOCKS l ON l.STATE_KEY = s.STATE_KEY
+        LEFT JOIN {b.fq}.LOCK_SUMMARY l ON l.STATE_KEY = s.STATE_KEY
         WHERE s.DELETED_AT IS NULL
         ORDER BY s.STATE_KEY
         """
@@ -110,8 +110,8 @@ def audit(b: Backend, keys: list[str], limit: int = 2000) -> list[dict]:
         return []
     return query(
         f"""
-        SELECT EVENT_ID, EVENT_TIME, PRINCIPAL, ACTION, STATE_KEY, VERSION_ID, LOCK_ID, RESULT, HTTP_STATUS
-        FROM {b.fq}.AUDIT_LOG
+        SELECT EVENT_ID, EVENT_TIME, PRINCIPAL, ACTION, STATE_KEY, VERSION_ID, LOCK_REF, RESULT, HTTP_STATUS
+        FROM {b.fq}.AUDIT_EVENTS
         WHERE STATE_KEY IN {_in(keys)}
           AND (ACTION IN {_in(TIMELINE_ACTIONS)} OR RESULT <> 'OK')
         ORDER BY EVENT_TIME
@@ -175,10 +175,10 @@ def estate(b: Backend) -> dict:
     nodes = query(
         f"""
         SELECT s.STATE_KEY, s.PROJECT, s.SERIAL, s.UPDATED_AT, g.STATE_KEY IS NOT NULL AS IN_GRAPH,
-               l.LOCK_ID IS NOT NULL AS LOCKED
-        FROM {b.fq}.STATES s
+               l.LOCK_REF IS NOT NULL AS LOCKED
+        FROM {b.fq}.STATE_SUMMARY s
         LEFT JOIN {b.fq}.GRAPH_STATES g ON g.STATE_KEY = s.STATE_KEY
-        LEFT JOIN {b.fq}.LOCKS l ON l.STATE_KEY = s.STATE_KEY
+        LEFT JOIN {b.fq}.LOCK_SUMMARY l ON l.STATE_KEY = s.STATE_KEY
         WHERE s.DELETED_AT IS NULL
         """
     )
@@ -240,7 +240,7 @@ def inventory(b: Backend, q: str = "", limit: int = 500) -> list[dict]:
 def locks(b: Backend) -> list[dict]:
     return query(
         f"""
-        SELECT STATE_KEY, LOCK_ID, SOURCE, OPERATION, WHO, TF_VERSION, LOCK_CREATED, ACQUIRED_AT, ACQUIRED_BY
-        FROM {b.fq}.LOCKS ORDER BY ACQUIRED_AT
+        SELECT STATE_KEY, LOCK_REF, SOURCE, OPERATION, WHO, TF_VERSION, LOCK_CREATED, ACQUIRED_AT, ACQUIRED_BY
+        FROM {b.fq}.LOCK_SUMMARY ORDER BY ACQUIRED_AT
         """
     )

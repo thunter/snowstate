@@ -42,7 +42,7 @@ export default function WorkspaceTree({ states, loading, selection, onSelect }: 
             {p.project}
           </div>
           {p.prefixes.map((px) => {
-            const locked = px.workspaces.some((w) => w.lock_id);
+            const locked = px.workspaces.some((w) => w.lock_ref);
             return (
               <div key={px.prefix}>
                 <div
@@ -62,7 +62,7 @@ export default function WorkspaceTree({ states, loading, selection, onSelect }: 
                     title={w.state_key}
                   >
                     <span className="name">{splitKey(w.state_key).workspace}</span>
-                    {w.lock_id ? (
+                    {w.lock_ref ? (
                       <LockBadge since={w.lock_acquired_at} />
                     ) : (
                       <span className="meta">

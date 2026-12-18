@@ -39,7 +39,7 @@ export default function Header({ backends, backend, onBackend, view, onView, the
           {backends.map((b) => (
             <option key={b.id} value={b.id}>
               {b.id}
-              {b.ready ? "" : "  (needs migration 0002)"}
+              {b.ready ? "" : "  (needs migration 0003)"}
             </option>
           ))}
         </select>

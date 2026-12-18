@@ -310,6 +310,9 @@ cheap to run again.
 | `VERSION_PROVENANCE` | Version, with its Provenance, `CREATED_BY`, `RESTORED_FROM` and `IS_CURRENT`. |
 | `GRAPH_NODES`, `GRAPH_EDGES` | Node or edge of the current versions' graph. |
 | `GRAPH_NODES_HISTORY`, `GRAPH_EDGES_HISTORY` | The same for every version, with `VERSION_ID`. |
+| `STATE_SUMMARY` | State, deleted ones included, with its serial, size and who last wrote it. |
+| `LOCK_SUMMARY` | Held lock, named by `LOCK_REF`, a SHA-256 of its ID. No lock ID, `Info` or path. |
+| `AUDIT_EVENTS` | Audit row, with `LOCK_REF`, `RUN_URL` and `REPOSITORY`. No caller address or other detail. |
 
 A visualisation needs only the two graph views. Every row has a `LEVEL`, `resource` or `instance`, and filtering on
 one level gives a whole graph. Nodes are states, modules, Resources, Instances, data sources, outputs and `missing`

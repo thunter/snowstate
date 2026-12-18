@@ -60,7 +60,7 @@ def quote_ident(name: str) -> str:
 class Backend:
     database: str
     schema: str
-    ready: bool  # has the Inventory and graph views (migration 0002)
+    ready: bool  # has every view Explorer reads (migration 0003)
 
     @property
     def id(self) -> str:
@@ -82,12 +82,14 @@ def discover(refresh: bool = False) -> list[Backend]:
         if not refresh and _cache and time.monotonic() - _cache[0] < CACHE_SECONDS:
             return _cache[1]
     with pool.connection() as conn, conn.cursor(snowflake.connector.DictCursor) as cur:
-        cur.execute("SHOW TABLES LIKE 'STATE_VERSIONS' IN ACCOUNT")
+        # Every snowstate schema has STATE_RESOURCES (migration 0001); the views
+        # Explorer reads are complete from migration 0003, which adds AUDIT_EVENTS.
+        cur.execute("SHOW VIEWS LIKE 'STATE_RESOURCES' IN ACCOUNT")
         bases = {(r["database_name"], r["schema_name"]) for r in cur.fetchall()}
-        cur.execute("SHOW VIEWS LIKE 'GRAPH_NODES_HISTORY' IN ACCOUNT")
-        graphed = {(r["database_name"], r["schema_name"]) for r in cur.fetchall()}
+        cur.execute("SHOW VIEWS LIKE 'AUDIT_EVENTS' IN ACCOUNT")
+        migrated = {(r["database_name"], r["schema_name"]) for r in cur.fetchall()}
     found = sorted(
-        (Backend(db, sch, (db, sch) in graphed) for db, sch in bases),
+        (Backend(db, sch, (db, sch) in migrated) for db, sch in bases),
         key=lambda b: (not b.ready, b.id),
     )
     with _lock:

@@ -49,7 +49,7 @@ export default function TimelineView({ backend, states, selection, selectedVersi
       <div className="page-title">
         <h1>{selection}</h1>
         {keys.length > 1 && <span className="muted">{keys.length} workspaces</span>}
-        {selStates.some((s) => s.lock_id) && <LockBadge since={selStates.find((s) => s.lock_id)!.lock_acquired_at} />}
+        {selStates.some((s) => s.lock_ref) && <LockBadge since={selStates.find((s) => s.lock_ref)!.lock_acquired_at} />}
       </div>
       <div className="muted">
         Last change {selStates.length ? relativeTime(selStates.map((s) => s.updated_at).sort().at(-1)!) : "—"}

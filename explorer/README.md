@@ -45,10 +45,11 @@ Where this README and those disagree, they win.
 
 ## Backends
 
-The header picker lists every schema the app's role can see that contains
-snowstate's `STATE_VERSIONS` table. Schemas that predate migration 0002
-(Inventory) are listed but flagged "needs migration 0002". To show a backend,
-grant the app role `USAGE` on its schema and `SELECT` on its tables and views.
+The header picker lists every snowstate schema whose views the role can see.
+Explorer reads views only, never a table, so a role holding an Install's
+`<DB>_READER` role is enough. Schemas that predate migration 0003 (the Explorer
+views) are listed but flagged "needs migration 0003"; `snowstate migrate` fixes
+that.
 The default is `SNOWSTATE_DEFAULT_BACKEND` in `app.yml`.
 
 ## Local development

@@ -172,7 +172,7 @@ func (s *Store) ListProjects(ctx context.Context) ([]Project, error) {
 }
 
 // regenerateViews rebuilds the views in the control schema that combine
-// every project schema's Inventory and graph views (D93). Each project
+// every project schema's Inventory, graph and Explorer views (D93). Each project
 // resolves links to other states against its own GRAPH_STATES, so a link to a
 // state in another project looks dangling there; the combined link and graph
 // views resolve it again against the combined GRAPH_STATES. COPY GRANTS keeps
@@ -215,6 +215,9 @@ func (s *Store) regenerateViews(ctx context.Context) error {
 		{"GRAPH_EDGES_HISTORY", edges("GRAPH_EDGES_HISTORY")},
 		{"GRAPH_NODES", nodes("GRAPH_NODES")},
 		{"GRAPH_EDGES", edges("GRAPH_EDGES")},
+		{"STATE_SUMMARY", "SELECT * FROM " + union("STATE_SUMMARY")},
+		{"LOCK_SUMMARY", "SELECT * FROM " + union("LOCK_SUMMARY")},
+		{"AUDIT_EVENTS", "SELECT * FROM " + union("AUDIT_EVENTS")},
 	}
 	for _, v := range views {
 		if _, err := s.exec(ctx, s.db, "project_view",

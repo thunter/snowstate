@@ -154,12 +154,14 @@ func TestTheWholeInventoryFromRealTerraform(t *testing.T) {
 			}
 
 			// The secret is in no view and no Inventory table.
-			for _, view := range append(append([]string{}, inventoryViews...),
+			for _, view := range append(append([]string{}, readerViews...),
 				"STATE_INSTANCES", "STATE_DEPENDENCIES", "STATE_MODULES", "STATE_OUTPUTS", "STATE_LINKS") {
 				var rows, leaks int
-				require.NoError(t, admin.QueryRowContext(ctx, "SELECT COUNT(*), COUNT_IF(CONTAINS(OBJECT_CONSTRUCT_KEEP_NULL(*)::VARCHAR, ?)) FROM "+
+				require.NoError(t, admin.QueryRowContext(ctx, "SELECT COUNT(*), COALESCE(COUNT_IF(CONTAINS(OBJECT_CONSTRUCT_KEEP_NULL(*)::VARCHAR, ?)), 0) FROM "+
 					inSchema(view)+" WHERE STATE_KEY = ?", secret, k).Scan(&rows, &leaks), view)
-				assert.Positive(t, rows, "%s has rows for the state, so it was really checked", view)
+				if view != "LOCK_SUMMARY" { // the apply's lock is released; TestExplorerViews checks a held one
+					assert.Positive(t, rows, "%s has rows for the state, so it was really checked", view)
+				}
 				assert.Zero(t, leaks, "the secret reached %s", view)
 			}
 		})

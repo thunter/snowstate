@@ -62,8 +62,8 @@ describe("timeline helpers", () => {
   });
 
   it("flags locks that never wrote, and still-held locks", () => {
-    const ev = (action: string, lock_id: string, event_id: string, result = "OK") =>
-      ({ action, lock_id, event_id, result, event_time: "2026-01-01T00:00:00Z", state_key: "k" }) as never;
+    const ev = (action: string, lock_ref: string, event_id: string, result = "OK") =>
+      ({ action, lock_ref, event_id, result, event_time: "2026-01-01T00:00:00Z", state_key: "k" }) as never;
     const m = auditMarkers(
       [ev("LOCK", "a", "1"), ev("PUT", "a", "2"), ev("LOCK", "b", "3"), ev("LOCK", "c", "4"), ev("PUT", "d", "5", "ERROR")],
       new Set(["c"]),

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Migration 0003 adds `STATE_SUMMARY`, `LOCK_SUMMARY` and `AUDIT_EVENTS`, so a reader sees states, locks and the audit
+  log without any table. Locks are named by a hash of their ID. Explorer now reads views only.
 - Explorer, the read-only web UI, now lives in `explorer/`, with its own CI checks that run when it changes. Its demo
   generator refuses any database not marked demo or dev.
 - `gc` reads stage object ages on the 1st to the 9th of the month too. Before, those days' dates didn't parse,

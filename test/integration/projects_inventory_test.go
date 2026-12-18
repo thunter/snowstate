@@ -17,10 +17,11 @@ import (
 	"github.com/thunter/snowstate/pkg/snowstate/store/snowflake"
 )
 
-// inventoryViews are every Inventory and graph view, each also combined
-// across projects in the control schema in schema_per_project tenancy.
-var inventoryViews = []string{"STATE_RESOURCES", "VERSION_PROVENANCE", "CURRENT_INSTANCES", "CURRENT_OUTPUTS", "GRAPH_STATES",
-	"CURRENT_STATE_LINKS", "GRAPH_NODES_HISTORY", "GRAPH_EDGES_HISTORY", "GRAPH_NODES", "GRAPH_EDGES"}
+// readerViews are every view a reader is granted: the Inventory, graph and
+// Explorer views, each also combined in CONTROL under schema_per_project.
+var readerViews = []string{"STATE_RESOURCES", "VERSION_PROVENANCE", "CURRENT_INSTANCES", "CURRENT_OUTPUTS", "GRAPH_STATES",
+	"CURRENT_STATE_LINKS", "GRAPH_NODES_HISTORY", "GRAPH_EDGES_HISTORY", "GRAPH_NODES", "GRAPH_EDGES",
+	"STATE_SUMMARY", "LOCK_SUMMARY", "AUDIT_EVENTS"}
 
 // projectStore makes a schema_per_project Install with two projects, removed
 // after the test.
@@ -77,8 +78,13 @@ func TestInventoryViewsAreCombinedAcrossProjects(t *testing.T) {
 	require.NoError(t, err)
 	_, err = s.Put(ctx, alice, keyA, "", linkingState(keyB, missing), nil)
 	require.NoError(t, err)
+	for _, k := range []string{keyA, keyB} { // so the lock and audit views have a row in each project
+		_, err = s.Lock(ctx, alice, httpLock(k, "lock-"+k))
+		require.NoError(t, err)
+	}
+	s.FlushAudit()
 
-	for _, view := range inventoryViews {
+	for _, view := range readerViews {
 		var keys int
 		require.NoError(t, admin.QueryRowContext(ctx, "SELECT COUNT(DISTINCT STATE_KEY) FROM "+in(control, view)+
 			" WHERE STATE_KEY IN (?, ?)", keyA, keyB).Scan(&keys), view)

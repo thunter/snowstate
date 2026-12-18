@@ -58,7 +58,7 @@ function EstateResources({ backend, states, poll, selection, onFocus, onOpen, on
         const color = projectColor(s.project, projects);
         n.style({ "border-color": color, color, "background-color": color, "background-opacity": n.isParent() ? 0.06 : 0.2 });
         if (!n.isParent()) n.addClass("neighbor");
-        if (s.lock_id) n.style({ "border-color": themeColors().lock, "border-width": 3 });
+        if (s.lock_ref) n.style({ "border-color": themeColors().lock, "border-width": 3 });
       }
     },
     [states, projects],

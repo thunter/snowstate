@@ -666,3 +666,14 @@ upgrade can't change them unannounced. CI runs Explorer's checks when `explorer/
 server tests need real Snowflake and skip without `SNOWFLAKE_CONNECTION_NAME`, so CI runs the diff and demo-guard tests
 only. A change under `explorer/` still runs the Go jobs too, the safe default until `install --explorer` (#37) settles
 what Go code depends on it.
+
+**D97. Explorer's views (#34).** Migration 0003 adds `STATE_SUMMARY`, `LOCK_SUMMARY` and `AUDIT_EVENTS` as §14.4 sets
+out, combined in `CONTROL` like the others. Explorer finds backends through `STATE_RESOURCES`, which every snowstate
+schema has had since migration 0001, rather than `VERSION_PROVENANCE` as §14.4 first said: that way a schema still on
+migration 0001 or 0002 is listed and flagged "needs migration 0003" instead of vanishing, which is what Explorer did for
+pre-0002 schemas before. `AUDIT_EVENTS` marks a schema as ready. The UI's `lock_id` field became `lock_ref`, since it
+only ever matched lock events up. The hash is unsalted, which is safe because Terraform and OpenTofu lock IDs are
+random UUIDs and an ID alone grants nothing without writer rights. VERIFY: Explorer's 22 API tests, which call every endpoint the screens use, pass on the trial account as a
+stand-in role holding only `USAGE` on the schemas and `SELECT` on their views (the dev backends aren't part of an
+Install, so there is no `<DB>_READER` to use; #37 proves Explorer with the real one), and none of the 13 views shows a sensitive output's value after a
+real Terraform and OpenTofu apply.

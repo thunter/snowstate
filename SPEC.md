@@ -973,7 +973,7 @@ The M1–M6 acceptance criteria also include the G7 requirements: `TestImportBou
 
 **Views only.**
 - Explorer reads views and never a table.
-- It finds backends with `SHOW VIEWS LIKE 'VERSION_PROVENANCE' IN ACCOUNT`, and lists whatever its role can see.
+- It finds backends with `SHOW VIEWS LIKE 'STATE_RESOURCES' IN ACCOUNT`, lists whatever its role can see, and flags any without `AUDIT_EVENTS` as needing migration 0003 (D97).
 - Migration 0003 adds three views, which the reader role's future grant covers:
 
   | View | Shows | Leaves out |
