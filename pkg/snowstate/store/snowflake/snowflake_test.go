@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	sf "github.com/snowflakedb/gosnowflake/v2"
 	"github.com/stretchr/testify/assert"
@@ -166,4 +167,13 @@ func TestProjectRolesCanWriteAndReadInventory(t *testing.T) {
 	reader := strings.Join(st.Grants("P_X", "R", []string{"read", "lock"}), "\n")
 	assert.Contains(t, reader, "GRANT SELECT ON TABLE D.P_X.STATE_INSTANCES TO ROLE R")
 	assert.NotContains(t, reader, "INSERT ON TABLE D.P_X.STATE_INSTANCES")
+}
+
+func TestStageListTimesParseOnEveryDayOfTheMonth(t *testing.T) {
+	want := time.Date(2026, time.December, 5, 3, 12, 44, 0, time.UTC)
+	for _, s := range []string{"Sat, 5 Dec 2026 03:12:44 GMT", "Sat, 05 Dec 2026 03:12:44 GMT"} {
+		assert.True(t, want.Equal(listTime(s)), s)
+	}
+	assert.True(t, time.Date(2026, time.December, 19, 1, 0, 0, 0, time.UTC).Equal(listTime("Sat, 19 Dec 2026 01:00:00 GMT")))
+	assert.True(t, listTime("not a time").IsZero(), "unparseable means unknown age")
 }
