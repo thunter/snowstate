@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- gosnowflake 2.4.1. State bodies are uploaded to the stage with `UploadStream` instead of the deprecated
+  `WithFilePutStream`, still stored exactly as gzipped.
 - In `schema_per_project` tenancy, every Inventory and graph view is combined across projects in `CONTROL`, and links
   between states in different projects resolve there. `migrate` now rebuilds the combined views too.
 - The operator guide describes the Inventory: what is and isn't captured, its settings, `inventory rebuild` and the
