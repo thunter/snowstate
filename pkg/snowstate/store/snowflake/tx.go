@@ -3,6 +3,8 @@ package snowflake
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"strings"
 	"time"
 
 	sf "github.com/snowflakedb/gosnowflake/v2"
@@ -87,15 +89,188 @@ func (t *txn) GetState(ctx context.Context, key string) (*store.StateMeta, error
 
 // InsertVersion implements store.Tx.
 func (t *txn) InsertVersion(ctx context.Context, v *store.Version) error {
-	_, err := t.s.exec(ctx, t.tx, "version_insert",
-		"INSERT INTO "+t.s.dataTable(v.Key, "STATE_VERSIONS")+
-			" (VERSION_ID, STATE_KEY, SERIAL, LINEAGE, TF_VERSION, STATE_MD5, SIZE_BYTES, STORAGE,"+
-			" CONTENT_ZLIB, STAGE_PATH, LOCK_ID, CREATED_BY, RESTORED_FROM)"+
-			" VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-		v.ID, v.Key, v.Serial, v.Lineage, nullStr(v.TFVersion), v.MD5, v.SizeBytes, v.Storage,
+	status, reason, rules, rows := inventoryHeader(v.Inventory)
+	var source, repositoryURL, commit, ref, runURL, modulePath sql.NullString
+	var uncommitted sql.NullBool
+	if p := v.Provenance; p != nil {
+		source, repositoryURL, commit, ref = nullStr(p.Source), nullStr(p.RepositoryURL), nullStr(p.Commit), nullStr(p.Ref)
+		runURL, modulePath = nullStr(p.RunURL), nullStr(p.ModulePath)
+		if p.Uncommitted != nil {
+			uncommitted = sql.NullBool{Bool: *p.Uncommitted, Valid: true}
+		}
+	}
+	columns := "VERSION_ID, STATE_KEY, SERIAL, LINEAGE, TF_VERSION, STATE_MD5, SIZE_BYTES, STORAGE," +
+		" CONTENT_ZLIB, STAGE_PATH, LOCK_ID, CREATED_BY, RESTORED_FROM," +
+		" INVENTORY_STATUS, INVENTORY_REASON, INVENTORY_RULES, INVENTORY_ROWS," +
+		" PROVENANCE_SOURCE, REPOSITORY_URL, COMMIT_SHA, GIT_REF, UNCOMMITTED_CHANGES, RUN_URL, MODULE_PATH"
+	args := []any{v.ID, v.Key, v.Serial, v.Lineage, nullStr(v.TFVersion), v.MD5, v.SizeBytes, v.Storage,
 		sf.DataTypeBinary, v.Content,
-		nullStr(v.StagePath), nullStr(v.LockID), nullStr(v.CreatedBy), nullStr(v.RestoredFrom))
-	return err
+		nullStr(v.StagePath), nullStr(v.LockID), nullStr(v.CreatedBy), nullStr(v.RestoredFrom)}
+	provenance := []any{source, repositoryURL, commit, ref, uncommitted, runURL, modulePath}
+	table := t.s.dataTable(v.Key, "STATE_VERSIONS")
+	if v.InventoryFrom != "" {
+		// The Inventory columns come from the source version's row (D91).
+		res, err := t.s.exec(ctx, t.tx, "version_insert_copy",
+			"INSERT INTO "+table+" ("+columns+") SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"+
+				" s.INVENTORY_STATUS, s.INVENTORY_REASON, s.INVENTORY_RULES, s.INVENTORY_ROWS, ?, ?, ?, ?, ?, ?, ?"+
+				" FROM "+table+" s WHERE s.VERSION_ID = ? AND s.STATE_KEY = ?",
+			append(append(args, provenance...), v.InventoryFrom, v.Key)...)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return store.ErrNotFound // the source version is gone
+		}
+		return t.copyInventory(ctx, v)
+	}
+	_, err := t.s.exec(ctx, t.tx, "version_insert",
+		"INSERT INTO "+table+" ("+columns+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		append(append(args, status, reason, rules, rows), provenance...)...)
+	if err != nil || v.Inventory == nil {
+		return err
+	}
+	return t.insertInventory(ctx, v)
+}
+
+// inventoryTable is a table holding a version's Inventory rows, with its
+// columns after VERSION_ID.
+type inventoryTable struct{ name, columns string }
+
+var (
+	instancesTable = inventoryTable{"STATE_INSTANCES", "STATE_KEY, ADDRESS, RESOURCE_ADDRESS, CONFIG_ADDRESS, MODE," +
+		" RESOURCE_TYPE, RESOURCE_NAME, MODULE, PROVIDER, INDEX_KEY, STATUS, DEPOSED, IDENTIFYING_ATTRIBUTES"}
+	dependenciesTable = inventoryTable{"STATE_DEPENDENCIES", "STATE_KEY, FROM_ADDRESS, FROM_RESOURCE, TO_ADDRESS, TO_RESOURCE"}
+	modulesTable      = inventoryTable{"STATE_MODULES", "STATE_KEY, PATH, PARENT, NAME"}
+	outputsTable      = inventoryTable{"STATE_OUTPUTS", "STATE_KEY, NAME, TYPE, SENSITIVE"}
+	linksTable        = inventoryTable{"STATE_LINKS", "STATE_KEY, FROM_ADDRESS, FROM_RESOURCE, BACKEND, TARGET_KEY"}
+	inventoryTables   = []inventoryTable{instancesTable, dependenciesTable, modulesTable, outputsTable, linksTable}
+)
+
+// ReplaceInventory implements store.Tx. It needs UPDATE on STATE_VERSIONS
+// and DELETE on the Inventory tables, which only the admin role has (D92).
+// The version's row is updated first, so a second rebuild of the same
+// version waits on its lock and then deletes these rows, rather than both
+// adding theirs.
+func (t *txn) ReplaceInventory(ctx context.Context, v *store.Version) error {
+	status, reason, rules, rows := inventoryHeader(v.Inventory)
+	res, err := t.s.exec(ctx, t.tx, "inventory_replace",
+		"UPDATE "+t.s.dataTable(v.Key, "STATE_VERSIONS")+" SET INVENTORY_STATUS = ?, INVENTORY_REASON = ?,"+
+			" INVENTORY_RULES = ?, INVENTORY_ROWS = ? WHERE VERSION_ID = ? AND STATE_KEY = ?",
+		status, reason, rules, rows, v.ID, v.Key)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return store.ErrNotFound
+	}
+	for _, table := range inventoryTables {
+		if _, err := t.s.exec(ctx, t.tx, "inventory_clear",
+			"DELETE FROM "+t.s.dataTable(v.Key, table.name)+" WHERE VERSION_ID = ? AND STATE_KEY = ?", v.ID, v.Key); err != nil {
+			return err
+		}
+	}
+	if v.Inventory == nil {
+		return nil
+	}
+	return t.insertInventory(ctx, v)
+}
+
+// inventoryHeader is an Inventory's columns on STATE_VERSIONS, all NULL when
+// there is none.
+func inventoryHeader(inv *store.Inventory) (status, reason, rules sql.NullString, rows sql.NullInt64) {
+	if inv == nil {
+		return
+	}
+	return nullStr(inv.Status), nullStr(inv.Reason), nullStr(inv.Rules), sql.NullInt64{Int64: int64(inv.Rows()), Valid: true}
+}
+
+// copyInventory copies the Inventory rows of v.InventoryFrom to v inside
+// Snowflake, so the rows never leave it and the body is not parsed again.
+func (t *txn) copyInventory(ctx context.Context, v *store.Version) error {
+	for _, table := range inventoryTables {
+		name := t.s.dataTable(v.Key, table.name)
+		if _, err := t.s.exec(ctx, t.tx, "inventory_copy",
+			"INSERT INTO "+name+" (VERSION_ID, "+table.columns+") SELECT ?, "+table.columns+" FROM "+name+
+				" WHERE VERSION_ID = ? AND STATE_KEY = ?", v.ID, v.InventoryFrom, v.Key); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// inventoryBatch keeps each insert well under the driver's array-binding
+// threshold, so rows are bound inline rather than staged.
+const inventoryBatch = 500
+
+// insertInventory writes the version's Inventory rows in batches, in the same
+// transaction as the version (D80).
+func (t *txn) insertInventory(ctx context.Context, v *store.Version) error {
+	inv := v.Inventory
+	instances := make([][]any, len(inv.Instances))
+	for n, i := range inv.Instances {
+		var identity sql.NullString
+		if len(i.Identifying) > 0 {
+			b, err := json.Marshal(i.Identifying)
+			if err != nil {
+				return err
+			}
+			identity = sql.NullString{String: string(b), Valid: true}
+		}
+		instances[n] = []any{v.ID, v.Key, i.Address, i.Resource, i.ConfigAddress, i.Mode, i.Type, i.Name,
+			nullStr(i.Module), nullStr(i.Provider), nullStr(i.IndexKey), nullStr(i.Status), nullStr(i.Deposed), identity}
+	}
+	deps := make([][]any, len(inv.Dependencies))
+	for n, d := range inv.Dependencies {
+		deps[n] = []any{v.ID, v.Key, d.From, d.FromResource, d.To, nullStr(d.ToResource)}
+	}
+	modules := make([][]any, len(inv.Modules))
+	for n, m := range inv.Modules {
+		modules[n] = []any{v.ID, v.Key, m.Path, nullStr(m.Parent), m.Name}
+	}
+	outputs := make([][]any, len(inv.Outputs))
+	for n, o := range inv.Outputs {
+		outputs[n] = []any{v.ID, v.Key, o.Name, nullStr(o.Type), o.Sensitive}
+	}
+	links := make([][]any, len(inv.StateLinks))
+	for n, l := range inv.StateLinks {
+		links[n] = []any{v.ID, v.Key, l.From, l.FromResource, nullStr(l.Backend), nullStr(l.TargetKey)}
+	}
+	for _, table := range []struct {
+		inventoryTable
+		rows [][]any
+	}{{instancesTable, instances}, {dependenciesTable, deps}, {modulesTable, modules}, {outputsTable, outputs}, {linksTable, links}} {
+		if err := t.insertRows(ctx, t.s.dataTable(v.Key, table.name), "VERSION_ID, "+table.columns, table.rows); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// insertRows inserts rows in batches of inventoryBatch.
+func (t *txn) insertRows(ctx context.Context, table, columns string, rows [][]any) error {
+	for start := 0; start < len(rows); start += inventoryBatch {
+		batch := rows[start:min(start+inventoryBatch, len(rows))]
+		placeholder := "(" + strings.TrimSuffix(strings.Repeat("?, ", len(batch[0])), ", ") + ")"
+		values := make([]string, 0, len(batch))
+		args := make([]any, 0, len(batch)*len(batch[0]))
+		for _, row := range batch {
+			values = append(values, placeholder)
+			args = append(args, row...)
+		}
+		if _, err := t.s.exec(ctx, t.tx, "inventory_insert",
+			"INSERT INTO "+table+" ("+columns+") VALUES "+strings.Join(values, ", "), args...); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // PutState implements store.Tx.

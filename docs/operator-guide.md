@@ -48,7 +48,7 @@ The Foundation creates these, with names derived from the database name, which y
 | `<DB>` and `<DB>.BACKEND` | The database, and a managed-access schema. Both have `prevent_destroy`. |
 | `<DB>_ADMIN` | Owns the objects in the schema and runs `migrate`. Granted to the Seed role, so the Install sits under `SYSADMIN`. |
 | `<DB>_SVC` | Runtime role: DML on the tables and access to the stage, no DDL. Granted to `<DB>_ADMIN`. |
-| `<DB>_READER` | `SELECT` on views only, so it reaches `STATE_RESOURCES` with no raw state. |
+| `<DB>_READER` | `SELECT` on views only, so it reaches the Inventory views with no raw state. |
 | `<DB>_WH` | X-Small warehouse with `AUTO_SUSPEND = 60`. |
 | `<DB>_SERVICE` | Optional service user for `snowstate serve`, created only when you set `service_public_key`. |
 
@@ -64,7 +64,7 @@ unavailable. They are GA on AWS and Azure and in preview on GCP.
 |---|---|
 | `seed` | None. It only prints SQL, which an admin runs as `ACCOUNTADMIN`. |
 | `install` | It logs in as `SNOWSTATE_SEED` and sets the role for each step itself. |
-| `migrate`, `project create`, `gc`, `token create`, `token revoke` | `<DB>_ADMIN` |
+| `migrate`, `project create`, `gc`, `inventory rebuild`, `token create`, `token revoke` | `<DB>_ADMIN` |
 | `doctor` | The role you want to check, usually `<DB>_SVC`, with secondary roles off |
 | `serve`, `exec` | `<DB>_SVC`, or a project role in `schema_per_project` |
 | `state *`, `lock *`, `token list`, `project list` | Any role that can read or change the tables involved, such as `<DB>_SVC` |
@@ -253,13 +253,89 @@ states are never purged. Orphan blobs must be an hour old, since an upload prece
 
 ## Inventory
 
+Every time a state version is written, snowstate extracts its Inventory: a description of what the state manages that
+holds no secrets, so it can be shared more widely than the state. It is stored in tables beside the version, in the
+same transaction, and read through views. Anyone with `<DB>_READER` can query the views, and nothing that reads them
+needs a state body.
+
 ```sql
 SELECT RESOURCE_TYPE, COUNT(*) FROM TF_STATE.BACKEND.STATE_RESOURCES GROUP BY 1 ORDER BY 2 DESC;
 ```
 
-The view excludes instance attributes, because they can contain secrets. It covers states stored inline, which is those
-that compress to `storage.inline_max_bytes` or less, and it omits states over 128 MiB uncompressed. OpenTofu's encrypted
-states store fine and are simply absent from the view.
+**What is captured:**
+
+- Each Instance's address, resource type and name, mode (managed or data), module, provider, index key and status, such
+  as tainted or deposed.
+- Its Dependencies, as Terraform recorded them. State doesn't say whether one came from `depends_on`, so neither does
+  the Inventory.
+- An allowlist of identifying attributes, `name`, `fully_qualified_name`, `arn` and `self_link` by default. Only string
+  values of 256 characters or fewer are kept.
+- Outputs, with their name, type and sensitive flag.
+- Links to other states from `terraform_remote_state`: the target's state key for a snowstate backend, otherwise only
+  the backend type.
+- Provenance, when the version came through `snowstate exec`: the repository, commit, branch, uncommitted changes, the
+  module's path and, in GitHub Actions, the run link. A credential in the remote URL is never kept. Server mode records
+  none, because Terraform's http backend can't send it, and a restore records `restore`.
+
+**What is never captured:** any other attribute value, any output value, anything the state marks sensitive (whatever
+the allowlist says), and the rest of a `terraform_remote_state` configuration, which can hold a backend password. `id`
+is off by default, because some providers put values such as access key IDs in it.
+
+An encrypted or unreadable state is still saved. Its Inventory is marked `skipped` with a reason, in
+`STATE_VERSIONS.INVENTORY_STATUS` and `INVENTORY_REASON`, so missing Inventory is visible rather than silent.
+
+### Settings
+
+```yaml
+inventory:
+  enabled: true                                                       # false saves versions with nothing extracted
+  identity_attributes: [name, fully_qualified_name, arn, self_link]  # replaces the default list
+```
+
+Each version records the rules that built its Inventory. After changing `identity_attributes`, or upgrading to a
+release whose extraction changed, run `snowstate inventory rebuild` as `<DB>_ADMIN` to bring stored Inventory up to
+date. It also fills in versions written before Inventory existed. It covers current versions unless you pass
+`--all-versions`, `--prefix` limits it to part of the key space, and it skips anything already up to date, so it is
+cheap to run again.
+
+### Views
+
+| View | One row per |
+|---|---|
+| `STATE_RESOURCES` | Resource in a current version, with its Instance count. Its columns haven't changed. |
+| `CURRENT_INSTANCES` | Instance in a current version, with its identifying attributes. |
+| `CURRENT_OUTPUTS` | Output of a current version, without its value. |
+| `CURRENT_STATE_LINKS` | Link from a current version to another state, with `TARGET_IN_GRAPH`. |
+| `GRAPH_STATES` | State whose current version has extracted Inventory. |
+| `VERSION_PROVENANCE` | Version, with its Provenance, `CREATED_BY`, `RESTORED_FROM` and `IS_CURRENT`. |
+| `GRAPH_NODES`, `GRAPH_EDGES` | Node or edge of the current versions' graph. |
+| `GRAPH_NODES_HISTORY`, `GRAPH_EDGES_HISTORY` | The same for every version, with `VERSION_ID`. |
+
+A visualisation needs only the two graph views. Every row has a `LEVEL`, `resource` or `instance`, and filtering on
+one level gives a whole graph. Nodes are states, modules, Resources, Instances, data sources, outputs and `missing`
+placeholders, each with a `PARENT_ID`. Edges are `contains`, `dependency` and `reads state`, and `DANGLING` marks one
+whose target no longer exists, which still ends at a placeholder node. Node IDs are the state key, `#` and an address,
+and stay the same across versions, so two versions can be compared.
+
+```sql
+SELECT SOURCE_ID, TARGET_ID, KIND FROM TF_STATE.BACKEND.GRAPH_EDGES
+WHERE STATE_KEY = 'platform/network/prod' AND LEVEL = 'resource';
+```
+
+In `schema_per_project` tenancy each project schema has these views for its own states, and `CONTROL` has each of
+them combined across projects. In the combined views a link to a state in another project resolves to that state; in
+the project's own views it can't, so it shows as dangling. `migrate` and `project create` rebuild the combined views.
+The Foundation's reader grants cover `BACKEND` only, so grant the reader role the combined views once, as the Seed
+role:
+
+```sql
+GRANT USAGE ON SCHEMA <DB>.CONTROL TO ROLE <DB>_READER;
+GRANT SELECT ON FUTURE VIEWS IN SCHEMA <DB>.CONTROL TO ROLE <DB>_READER;
+GRANT SELECT ON ALL VIEWS IN SCHEMA <DB>.CONTROL TO ROLE <DB>_READER;
+```
+
+Like every snowstate view, those in `CONTROL` hold no raw state, and these grants give no table, so the reader still
+sees no state.
 
 ## Security
 

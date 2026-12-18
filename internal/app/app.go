@@ -16,6 +16,7 @@ import (
 	"github.com/thunter/snowstate/internal/auth"
 	"github.com/thunter/snowstate/internal/config"
 	"github.com/thunter/snowstate/internal/obs"
+	"github.com/thunter/snowstate/pkg/snowstate/inventory"
 	"github.com/thunter/snowstate/pkg/snowstate/service"
 	"github.com/thunter/snowstate/pkg/snowstate/store"
 	"github.com/thunter/snowstate/pkg/snowstate/store/memory"
@@ -62,6 +63,8 @@ func ServiceOptions(cfg *config.Config, st store.Store, authz service.Authorizer
 		AllowForceUnlock:       cfg.Locking.AllowForceUnlock,
 		LockTTL:                cfg.Locking.TTL,
 		LogReads:               cfg.Audit.LogReads,
+		InventoryRules:         &inventory.Rules{IdentityAttributes: cfg.Inventory.IdentityAttributes},
+		InventoryDisabled:      !cfg.Inventory.Enabled,
 		Logger:                 log,
 		Retention: service.Retention{
 			KeepVersions: cfg.Retention.KeepVersions,

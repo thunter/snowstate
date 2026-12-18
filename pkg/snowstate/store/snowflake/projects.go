@@ -27,7 +27,7 @@ type ProjectRequest struct {
 
 // Grants returns the statements for a role in a project schema (SPEC §5.3,
 // §8.4.1). History stays append-only: no permission set can update or delete
-// STATE_VERSIONS or AUDIT_LOG.
+// STATE_VERSIONS, Inventory or AUDIT_LOG.
 func (s *Store) Grants(schema, role string, perms []string) []string {
 	has := map[string]bool{}
 	for _, p := range perms {
@@ -47,7 +47,7 @@ func (s *Store) Grants(schema, role string, perms []string) []string {
 		grant("INSERT", "TABLE "+qualified("AUDIT_LOG")),
 	}
 	if has["read"] {
-		for _, t := range []string{"STATES", "STATE_VERSIONS", "LOCKS", "AUDIT_LOG"} {
+		for _, t := range []string{"STATES", "STATE_VERSIONS", "STATE_INSTANCES", "STATE_DEPENDENCIES", "STATE_MODULES", "STATE_OUTPUTS", "STATE_LINKS", "LOCKS", "AUDIT_LOG"} {
 			out = append(out, grant("SELECT", "TABLE "+qualified(t)))
 		}
 		out = append(out, grant("READ", "STAGE "+qualified("STATE_BLOBS")))
@@ -59,6 +59,11 @@ func (s *Store) Grants(schema, role string, perms []string) []string {
 		out = append(out,
 			grant("SELECT, INSERT, UPDATE", "TABLE "+qualified("STATES")),
 			grant("SELECT, INSERT", "TABLE "+qualified("STATE_VERSIONS")),
+			grant("SELECT, INSERT", "TABLE "+qualified("STATE_INSTANCES")),
+			grant("SELECT, INSERT", "TABLE "+qualified("STATE_DEPENDENCIES")),
+			grant("SELECT, INSERT", "TABLE "+qualified("STATE_MODULES")),
+			grant("SELECT, INSERT", "TABLE "+qualified("STATE_OUTPUTS")),
+			grant("SELECT, INSERT", "TABLE "+qualified("STATE_LINKS")),
 			grant("READ, WRITE", "STAGE "+qualified("STATE_BLOBS")),
 		)
 	}
@@ -66,7 +71,7 @@ func (s *Store) Grants(schema, role string, perms []string) []string {
 }
 
 // CreateProject creates a project schema, records it, grants the roles and
-// regenerates the cross-project inventory view. An empty Role makes no grants,
+// regenerates the views combined across projects. An empty Role makes no grants,
 // for an admin who manages them separately. The CLI always requires one.
 func (s *Store) CreateProject(ctx context.Context, req ProjectRequest) (*Project, error) {
 	if s.opts.Tenancy != TenancySchemaPerProject {
@@ -114,7 +119,7 @@ func (s *Store) CreateProject(ctx context.Context, req ProjectRequest) (*Project
 		p.Name, p.Schema, p.Role, nullStr(p.PlanRole), p.Permissions, nullStr(req.CreatedBy)); err != nil {
 		return nil, classify(err)
 	}
-	return p, s.regenerateInventory(ctx)
+	return p, s.regenerateViews(ctx)
 }
 
 func (s *Store) applyGrants(ctx context.Context, stmts []string) error {
@@ -166,17 +171,56 @@ func (s *Store) ListProjects(ctx context.Context) ([]Project, error) {
 	return out, err
 }
 
-// regenerateInventory rebuilds the union view across project schemas.
-func (s *Store) regenerateInventory(ctx context.Context) error {
+// regenerateViews rebuilds the views in the control schema that combine
+// every project schema's Inventory and graph views (D93). Each project
+// resolves links to other states against its own GRAPH_STATES, so a link to a
+// state in another project looks dangling there; the combined link and graph
+// views resolve it again against the combined GRAPH_STATES. COPY GRANTS keeps
+// any grant made to a reader role.
+func (s *Store) regenerateViews(ctx context.Context) error {
 	schemas, err := s.dataSchemas(ctx)
 	if err != nil || len(schemas) == 0 {
 		return err
 	}
-	parts := make([]string, 0, len(schemas))
-	for _, schema := range schemas {
-		parts = append(parts, "SELECT * FROM "+s.table(schema, "STATE_RESOURCES"))
+	union := func(view string) string {
+		parts := make([]string, 0, len(schemas))
+		for _, schema := range schemas {
+			parts = append(parts, "SELECT * FROM "+s.table(schema, view))
+		}
+		return "(" + strings.Join(parts, " UNION ALL ") + ")"
 	}
-	_, err = s.exec(ctx, s.db, "project_view",
-		"CREATE OR REPLACE SECURE VIEW "+s.controlTable("STATE_RESOURCES")+" AS "+strings.Join(parts, " UNION ALL "))
-	return classify(err)
+	inGraph := s.controlTable("GRAPH_STATES")
+	// A "missing" node with no parent is the placeholder for a state another
+	// one reads; a missing Dependency target's placeholder has its state as
+	// parent.
+	nodes := func(view string) string {
+		return "SELECT n.* FROM " + union(view) + " n WHERE NOT (n.KIND = 'missing' AND n.PARENT_ID IS NULL" +
+			" AND n.LABEL IN (SELECT STATE_KEY FROM " + inGraph + "))"
+	}
+	edges := func(view string) string {
+		return "SELECT e.VERSION_ID, e.STATE_KEY, e.LEVEL, e.SOURCE_ID, COALESCE(t.STATE_KEY, e.TARGET_ID) AS TARGET_ID," +
+			" e.KIND, e.DANGLING AND t.STATE_KEY IS NULL AS DANGLING FROM " + union(view) + " e LEFT JOIN " + inGraph +
+			" t ON e.KIND = 'reads state' AND e.DANGLING AND e.TARGET_ID = e.STATE_KEY || '#state:' || t.STATE_KEY"
+	}
+	// GRAPH_STATES comes first, because the link and graph views read it.
+	views := []struct{ name, query string }{
+		{"STATE_RESOURCES", "SELECT * FROM " + union("STATE_RESOURCES")},
+		{"VERSION_PROVENANCE", "SELECT * FROM " + union("VERSION_PROVENANCE")},
+		{"CURRENT_INSTANCES", "SELECT * FROM " + union("CURRENT_INSTANCES")},
+		{"CURRENT_OUTPUTS", "SELECT * FROM " + union("CURRENT_OUTPUTS")},
+		{"GRAPH_STATES", "SELECT * FROM " + union("GRAPH_STATES")},
+		{"CURRENT_STATE_LINKS", "SELECT l.* EXCLUDE (TARGET_IN_GRAPH), t.STATE_KEY IS NOT NULL AS TARGET_IN_GRAPH FROM " +
+			union("CURRENT_STATE_LINKS") + " l LEFT JOIN " + inGraph + " t ON t.STATE_KEY = l.TARGET_KEY"},
+		{"GRAPH_NODES_HISTORY", nodes("GRAPH_NODES_HISTORY")},
+		{"GRAPH_EDGES_HISTORY", edges("GRAPH_EDGES_HISTORY")},
+		{"GRAPH_NODES", nodes("GRAPH_NODES")},
+		{"GRAPH_EDGES", edges("GRAPH_EDGES")},
+	}
+	for _, v := range views {
+		if _, err := s.exec(ctx, s.db, "project_view",
+			"CREATE OR REPLACE SECURE VIEW "+s.controlTable(v.name)+" COPY GRANTS AS "+v.query); err != nil {
+			return classify(err)
+		}
+	}
+	return nil
 }

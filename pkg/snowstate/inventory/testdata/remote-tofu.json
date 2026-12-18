@@ -1,0 +1,134 @@
+{
+  "version": 4,
+  "terraform_version": "1.13.2",
+  "serial": 1,
+  "lineage": "85eed9e3-bac4-8e48-ca7b-e37bebcd0873",
+  "outputs": {
+    "db_password": {
+      "value": "out-SECRET-456",
+      "type": "string",
+      "sensitive": true
+    },
+    "endpoints": {
+      "value": [
+        "a",
+        "b"
+      ],
+      "type": [
+        "tuple",
+        [
+          "string",
+          "string"
+        ]
+      ]
+    }
+  },
+  "resources": [
+    {
+      "mode": "data",
+      "type": "terraform_remote_state",
+      "name": "legacy",
+      "provider": "provider[\"terraform.io/builtin/terraform\"]",
+      "instances": [
+        {
+          "schema_version": 0,
+          "attributes": {
+            "backend": "local",
+            "config": {
+              "value": {
+                "path": "legacy.tfstate"
+              },
+              "type": [
+                "object",
+                {
+                  "path": "string"
+                }
+              ]
+            },
+            "defaults": null,
+            "outputs": {
+              "value": {},
+              "type": [
+                "object",
+                {}
+              ]
+            },
+            "workspace": null
+          },
+          "sensitive_attributes": []
+        }
+      ]
+    },
+    {
+      "mode": "data",
+      "type": "terraform_remote_state",
+      "name": "net",
+      "provider": "provider[\"terraform.io/builtin/terraform\"]",
+      "instances": [
+        {
+          "schema_version": 0,
+          "attributes": {
+            "backend": "http",
+            "config": {
+              "value": {
+                "address": "http://127.0.0.1:18766/v1/states/platform/net-tofu/prod",
+                "password": "pw-SECRET-123",
+                "username": "ci"
+              },
+              "type": [
+                "object",
+                {
+                  "address": "string",
+                  "password": "string",
+                  "username": "string"
+                }
+              ]
+            },
+            "defaults": null,
+            "outputs": {
+              "value": {
+                "vpc_id": "vpc-123"
+              },
+              "type": [
+                "object",
+                {
+                  "vpc_id": "string"
+                }
+              ]
+            },
+            "workspace": null
+          },
+          "sensitive_attributes": []
+        }
+      ]
+    },
+    {
+      "mode": "managed",
+      "type": "terraform_data",
+      "name": "app",
+      "provider": "provider[\"terraform.io/builtin/terraform\"]",
+      "instances": [
+        {
+          "schema_version": 0,
+          "attributes": {
+            "id": "0fb4bce8-4f07-16a2-196b-daaaec743418",
+            "input": {
+              "value": "vpc-123",
+              "type": "string"
+            },
+            "output": {
+              "value": "vpc-123",
+              "type": "string"
+            },
+            "triggers_replace": null
+          },
+          "sensitive_attributes": [],
+          "dependencies": [
+            "data.terraform_remote_state.net"
+          ]
+        }
+      ]
+    }
+  ],
+  "check_results": null
+}

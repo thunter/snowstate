@@ -641,32 +641,7 @@ func TestGCOnSnowflake(t *testing.T) {
 // checks are in TestSchemaPerProjectIsolation.
 func TestSchemaPerProjectRouting(t *testing.T) {
 	ctx := context.Background()
-	db, err := sfconn.Open(ctx, connConfig(""))
-	require.NoError(t, err)
-	suffix := strings.ToUpper(ids.V4()[:8])
-	control := "BACKEND_IT_CTL_" + suffix
-	st := snowflake.New(snowflake.Options{
-		DB: db, Database: os.Getenv("SNOWSTATE_IT_DATABASE"), Schema: "UNUSED", ControlSchema: control,
-		Tenancy: snowflake.TenancySchemaPerProject, QueryTag: "snowstate_it",
-	})
-	t.Cleanup(func() { _ = st.Close() })
-
-	projA, projB := "it"+suffix+"a", "it"+suffix+"b"
-	t.Cleanup(func() {
-		for _, schema := range []string{control, snowflake.ProjectSchema(projA), snowflake.ProjectSchema(projB)} {
-			_, err := admin.ExecContext(ctx, "DROP SCHEMA IF EXISTS "+os.Getenv("SNOWSTATE_IT_DATABASE")+"."+schema)
-			assert.NoError(t, err)
-		}
-	})
-
-	res, err := st.Migrate(ctx, false)
-	require.NoError(t, err)
-	assert.NotEmpty(t, res.Applied)
-
-	for _, name := range []string{projA, projB} {
-		_, err := st.CreateProject(ctx, snowflake.ProjectRequest{Name: name})
-		require.NoError(t, err)
-	}
+	st, control, projA, projB := projectStore(t)
 	projects, err := st.ListProjects(ctx)
 	require.NoError(t, err)
 	assert.Len(t, projects, 2)

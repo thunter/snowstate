@@ -75,6 +75,13 @@ retention:
 audit:
   log_reads: true
 
+# What is extracted from each state version, for the Inventory and graph views.
+# Attribute values are never captured, apart from this allowlist of
+# identifying ones, and anything the state marks sensitive is always skipped.
+inventory:
+  enabled: true
+  identity_attributes: [name, fully_qualified_name, arn, self_link]   # id is left out on purpose
+
 metrics:
   listen: ""                   # empty serves /metrics on the main listener
 

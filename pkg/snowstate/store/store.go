@@ -36,18 +36,19 @@ const (
 
 // Audit actions, as stored in AUDIT_LOG.ACTION.
 const (
-	ActionGet         = "GET"
-	ActionPut         = "PUT"
-	ActionPutNoop     = "PUT_NOOP"
-	ActionDelete      = "DELETE"
-	ActionLock        = "LOCK"
-	ActionUnlock      = "UNLOCK"
-	ActionForceUnlock = "FORCE_UNLOCK"
-	ActionRestore     = "RESTORE"
-	ActionTokenCreate = "TOKEN_CREATE"
-	ActionTokenRevoke = "TOKEN_REVOKE"
-	ActionGC          = "GC"
-	ActionAdminRead   = "ADMIN_READ"
+	ActionGet              = "GET"
+	ActionPut              = "PUT"
+	ActionPutNoop          = "PUT_NOOP"
+	ActionDelete           = "DELETE"
+	ActionLock             = "LOCK"
+	ActionUnlock           = "UNLOCK"
+	ActionForceUnlock      = "FORCE_UNLOCK"
+	ActionRestore          = "RESTORE"
+	ActionTokenCreate      = "TOKEN_CREATE"
+	ActionTokenRevoke      = "TOKEN_REVOKE"
+	ActionGC               = "GC"
+	ActionInventoryRebuild = "INVENTORY_REBUILD"
+	ActionAdminRead        = "ADMIN_READ"
 )
 
 // Sentinel errors. ErrLocked and ErrLockMismatch are struct types below
@@ -156,6 +157,102 @@ type Version struct {
 	CreatedAt    time.Time
 	CreatedBy    string
 	RestoredFrom string
+	// Inventory describes what the version manages. Nil means it was never
+	// extracted, as for versions written before Inventory existed.
+	Inventory *Inventory
+	// InventoryRules is read back from the store: the rules fingerprint the
+	// stored Inventory was built with, or "" when it has none. Writes ignore it.
+	InventoryRules string
+	// InventoryFrom names a version of the same state whose Inventory the
+	// store copies, in the same transaction. A restore uses it so the body is
+	// not parsed again. When it is set, Inventory is ignored.
+	InventoryFrom string
+	// Provenance is where the version came from, when known.
+	Provenance *Provenance
+}
+
+// Provenance sources.
+const (
+	ProvenanceGitHubActions = "github-actions"
+	ProvenanceGit           = "git"
+	ProvenanceRestore       = "restore" // the operator and source are the version's CreatedBy and RestoredFrom
+)
+
+// Provenance is where a state version came from: the repository, commit and
+// run that wrote it. It never holds a credential.
+type Provenance struct {
+	Source        string // github-actions, git or restore
+	RepositoryURL string // with any credential removed
+	Commit        string
+	Ref           string
+	// Uncommitted reports changes in the module's directory not yet
+	// committed. Nil means unknown.
+	Uncommitted *bool
+	RunURL      string // the CI run, when there is one
+	ModulePath  string // the module's directory inside the repository, empty at its root
+}
+
+// Inventory statuses.
+const (
+	InventoryExtracted = "extracted"
+	InventorySkipped   = "skipped"
+)
+
+// Inventory is the safe-to-share description of what a state version
+// manages (SPEC §6.2.1). It never holds attribute values.
+type Inventory struct {
+	Status       string
+	Reason       string // why extraction was skipped
+	Rules        string // which extraction rules built it: code version and allowlist
+	Instances    []Instance
+	Dependencies []Dependency
+	Modules      []Module
+	Outputs      []Output
+	StateLinks   []StateLink
+}
+
+// Rows is how many rows the Inventory produces.
+func (i *Inventory) Rows() int {
+	return len(i.Instances) + len(i.Dependencies) + len(i.Modules) + len(i.Outputs) + len(i.StateLinks)
+}
+
+// Instance is one real object a Resource manages or reads.
+type Instance struct {
+	Address string // full instance address, such as module.net.aws_subnet.a["x"]
+	// Resource is the address without this Instance's own index key.
+	Resource string
+	// ConfigAddress is the address with every key removed, including module
+	// keys. It is what Terraform records as a Dependency's target.
+	ConfigAddress string
+	Mode          string // managed or data
+	Type          string
+	Name          string
+	Module        string // module path, empty for the root module
+	Provider      string
+	IndexKey      string // as Terraform writes it in an address: 0 or "blue"
+	Status        string // empty, tainted or deposed
+	Deposed       string // a deposed object's key, which tells it apart from the current one
+	// Identity holds the allowlisted identifying attributes, such as name or
+	// ARN. Nil when there are none.
+	Identifying map[string]string
+}
+
+// Dependency is a recorded link from an Instance to a Resource it relies on.
+type Dependency struct {
+	From         string // the Instance's address
+	FromResource string // its Resource address
+	To           string // the target's configuration address, as Terraform records it
+	// ToResource is the Resource it resolves to, or empty when the target
+	// is gone. A Dependency on a repeated module reaches every copy, so it
+	// has one entry per copy.
+	ToResource string
+}
+
+// Module is one module instance in a state, such as module.zone["a"].
+type Module struct {
+	Path   string // full path, such as module.net.module.inner
+	Parent string // the enclosing module's path, empty for one in the root module
+	Name   string // the last part of the path, without "module."
 }
 
 // Token is a row in TOKENS. Only the HMAC of the token is ever stored.
@@ -218,6 +315,9 @@ type Tx interface {
 	DeleteLock(ctx context.Context, key, lockID string) (bool, error)
 	GetState(ctx context.Context, key string) (*StateMeta, error)
 	InsertVersion(ctx context.Context, v *Version) error
+	// ReplaceInventory replaces the stored Inventory of version v.ID with
+	// v.Inventory, as inventory rebuild does.
+	ReplaceInventory(ctx context.Context, v *Version) error
 	// PutState moves the current pointer, clearing any soft delete.
 	PutState(ctx context.Context, m *StateMeta) error
 	SoftDeleteState(ctx context.Context, key, by string) error
@@ -289,4 +389,22 @@ func WithRequestMeta(ctx context.Context, m RequestMeta) context.Context {
 func RequestMetaFrom(ctx context.Context) RequestMeta {
 	m, _ := ctx.Value(requestMetaKey{}).(RequestMeta)
 	return m
+}
+
+// Output is a state output. Its value is never captured.
+type Output struct {
+	Name      string
+	Type      string // the type as state records it, as compact JSON
+	Sensitive bool
+}
+
+// StateLink is a terraform_remote_state data source reading another state.
+type StateLink struct {
+	From         string // the data source Instance's address
+	FromResource string
+	Backend      string // the backend type, such as http or s3
+	// TargetKey is the snowstate state key it reads, when the backend is
+	// http and its address is a snowstate one. Nothing else of the
+	// configuration is kept: it can hold a backend password.
+	TargetKey string
 }

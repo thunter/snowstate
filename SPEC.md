@@ -1,6 +1,12 @@
 # snowstate: Terraform/OpenTofu HTTP State Backend on Snowflake
 
-**Build specification v1.3** · 2 November 2026 · Owner: Todd Hunter
+**Build specification v1.4** · 8 November 2026 · Owner: Todd Hunter
+
+> **v1.4 changes:** A stored Inventory describes what every state version manages, captured when the state is written.
+> - Inventory: Instances, Dependencies, outputs, links between states and Provenance, stored per version (§6.2.1, §6.4).
+> - `GRAPH_NODES` and `GRAPH_EDGES` views, for a visualisation that never reads state bodies (§6.2.1).
+> - `snowstate inventory rebuild` and the `inventory` settings (§8, §9).
+> - New milestone M9, not required for v1.0 (§14).
 
 > **v1.3 changes:** The install path moves from a SQL script to a Seed, a Terraform-managed Foundation and `snowstate install`.
 > - The Seed and Foundation replace `bootstrap.sql` (§8.5, §10).
@@ -315,6 +321,8 @@ Default namespace is `TF_STATE.BACKEND` (configurable). All DDL lives in embedde
 
 ### 6.1 Tables
 
+The Inventory tables and the Provenance and extraction columns on `STATE_VERSIONS` are described in §6.2.1.
+
 ```sql
 -- Current pointer per state (standard table)
 CREATE TABLE IF NOT EXISTS STATES (
@@ -406,7 +414,7 @@ CREATE STAGE IF NOT EXISTS STATE_BLOBS
 
 Audit writes for `GET` are configurable (`audit.log_reads`, default `true`). Audit inserts may be **batched asynchronously** (flush every 2 s or 100 events). The audit row for `PUT`, `DELETE`, `LOCK`, `UNLOCK`, `FORCE_UNLOCK` and `RESTORE` must instead be written **in the same transaction** as the change.
 
-### 6.2 Inventory view (bonus value, required in v1)
+### 6.2 Inventory (`STATE_RESOURCES` is required in v1; §6.2.1 is M9)
 
 ```sql
 CREATE OR REPLACE SECURE VIEW STATE_RESOURCES AS
@@ -424,6 +432,36 @@ WHERE s.DELETED_AT IS NULL AND v.STORAGE = 'INLINE';
 ```
 
 This view deliberately **omits instance attributes**, because they can contain secrets. VERIFY that `DECOMPRESS_STRING(..., 'GZIP')` accepts Go's `gzip` output. If it doesn't, switch the inline encoding to one Snowflake can decompress and record that in `decisions.md`.
+
+M9 replaces this query-time parsing with a stored Inventory, below. `STATE_RESOURCES` keeps its columns, but is built on the stored Inventory, so it no longer reads state bodies and it covers stage-stored states.
+
+#### 6.2.1 Inventory (M9)
+
+Every time a state version is written, snowstate extracts its **Inventory**: a safe-to-share description of what the version manages. A visualisation, or anyone without access to state bodies, reads only views built on it.
+
+- **When.** Extraction is a pure function in the frontend-neutral core, from state bytes and rules to Inventory. Its rows are written in the same transaction as the version. A failed extraction never fails the write: the version is saved with extraction status `skipped` and a reason, such as an encrypted, unparseable or unknown-format state. There is no size cap, and rows are inserted in batches.
+- **Per Instance.** Resource type, name, mode (managed or data), module path, provider, index key, and status, such as tainted or deposed.
+- **Dependencies.** From each Instance's recorded dependencies, as Instance-to-Resource links, because that is how state records them. Terraform state doesn't distinguish `depends_on` from inferred dependencies.
+- **Identifying attributes.** An allowlist, `inventory.identity_attributes`, defaulting to `name`, `fully_qualified_name`, `arn` and `self_link`. `id` is off by default. Only string values of 256 characters or fewer are kept, and any attribute the state marks sensitive is always skipped, whatever the allowlist says.
+- **Outputs.** Name, type and sensitive flag. Values are never captured.
+- **Links between states.** From `terraform_remote_state` data sources: the backend type, and, for an http backend whose address ends `/v1/states/<key>` with a valid key, that state key. Only the address is decoded, and the address itself isn't kept, because the configuration can hold a backend password that state doesn't mark sensitive.
+- **Provenance.** Per version. In GitHub Actions the sidecar records repository, commit, ref and run link. Outside Actions it records, from git in the module's directory, the `origin` remote with credentials stripped, the commit, the branch, whether the module's directory has uncommitted changes (Terraform's `.terraform` directory aside), and the module's path in the repository, following a leading `-chdir=`. Without a git checkout or a git binary it records nothing, without a warning. Server mode records none, because the http backend can't send it. `VERSION_PROVENANCE` shows every version's Provenance, with `CREATED_BY`, `RESTORED_FROM` and an `IS_CURRENT` flag. A restored version copies its source's Inventory and rules fingerprint as stored, without parsing the body again, and its Provenance source is `restore`, with the operator in `CREATED_BY` and the source version in `RESTORED_FROM` (D91).
+- **Rules version.** Each version records which extraction rules built its Inventory, as a fingerprint of the code version and the sorted allowlist, such as `5:["arn","fully_qualified_name","name","self_link"]`, so a change to either can be applied with `snowstate inventory rebuild`.
+
+**Storage.** A new schema migration adds ordinary tables, not hybrid tables, per version for Instances, Dependencies, module instances and outputs. They are for reading, not locking, and mixing them with the hybrid `LOCKS` table in one transaction is already how every version is written. It also adds columns on `STATE_VERSIONS`: Provenance (source, repository URL, commit, ref, uncommitted-changes flag, run link, module path) and extraction status, reason, rules version and row count. `gc` removes a version's Inventory with the version. `inventory.enabled`, on by default, switches extraction off.
+
+**Views.** Views of the current version for Resources, Instances, Dependencies, outputs and links between states, and `STATE_RESOURCES` as above. The reader role sees views only. In `schema_per_project` tenancy the tables and views live in each project's schema, and every view is also combined across projects in `CONTROL`, where links to states in other projects resolve. `migrate` and `project create` rebuild the combined views, and the reader role is granted `CONTROL`'s views by hand, as the operator guide describes (D93).
+
+**Graph views.** `GRAPH_NODES` and `GRAPH_EDGES` are the only contract a visualisation depends on:
+
+| View | Columns |
+|---|---|
+| `GRAPH_NODES` | Version, state key, level, stable ID, label, kind (state, module, resource, instance, data source, output, missing), parent ID, type, provider, identifying attributes (on Instances, and on a Resource with exactly one Instance) |
+| `GRAPH_EDGES` | Version, state key, level, source ID, target ID, kind (dependency, contains, reads state), dangling flag |
+
+Every row has a level, `resource` or `instance`, and filtering one level gives a complete graph: state and module nodes appear at both, Resources group Instances at instance level, and every node has a `contains` edge from its parent. Node IDs are the state key, `#`, and an address, which hold across versions: a module path, a Resource address, or an Instance address followed by `#instance`, or `#deposed:<key>` for a deposed object, so an Instance's ID never equals its Resource's. An output is a node of kind `output` under its state. A link to another state is a `reads state` edge from the data source to that state's node, so it crosses states: query without a state key filter to draw the whole estate. If the target has no node, because it isn't in the Install or its current version has no extracted Inventory, the edge is dangling and ends at a `missing` placeholder that the reading state owns, with the ID `<reader>#state:<target>`. State records a Dependency by configuration address, the address with every module and index key removed, so extraction resolves it to the Resources it means: from outside a repeated module it reaches every copy, and from inside one it stays in its own copy. At instance level it reaches every object of the target, including a deposed one. A Dependency whose target is gone keeps the target's address, is flagged dangling, and ends at a placeholder node of kind `missing`, so every edge has a node at both ends. `GRAPH_NODES` and `GRAPH_EDGES` show current versions; `GRAPH_NODES_HISTORY` and `GRAPH_EDGES_HISTORY` have every extracted version.
+
+**Rebuild.** `snowstate inventory rebuild [--prefix <prefix>] [--all-versions]` builds Inventory for versions written before it existed, or before a rules change. By default it covers current versions only, and `--all-versions` covers history. It runs as the admin role, because it reads state bodies and replaces stored Inventory, and says so when the role lacks a privilege. It is safe to repeat: it skips versions already built with the current rules version, including those stored as skipped. A version it can't load is counted as failed and the rest carry on. It covers states that aren't deleted, refuses while `inventory.enabled` is off, and records one `INVENTORY_REBUILD` audit row with its counts (D92).
 
 ### 6.3 Blob storage
 
@@ -443,8 +481,9 @@ BEGIN
   -- 2. idempotency
   SELECT CURRENT_VERSION_ID, STATE_MD5 FROM STATES WHERE STATE_KEY = ?;
      -> if md5 equal and not deleted: ROLLBACK, audit PUT_NOOP, 200
-  -- 3. insert version
+  -- 3. insert version, then its Inventory rows (§6.2.1), batched
   INSERT INTO STATE_VERSIONS (...) VALUES (...);
+  INSERT INTO STATE_INSTANCES (...) VALUES (...), (...);
   -- 4. move pointer
   MERGE INTO STATES t USING (SELECT ? AS STATE_KEY ...) s ON t.STATE_KEY = s.STATE_KEY
     WHEN MATCHED THEN UPDATE SET CURRENT_VERSION_ID=..., SERIAL=..., ..., DELETED_AT=NULL
@@ -517,6 +556,7 @@ snowstate lock release <key> [--force]
 snowstate project create <name> --role SF_ROLE [--permissions read,write,lock]   # schema_per_project only (§5.3)
 snowstate project list
 snowstate gc         [--dry-run]                     # retention + orphan blob sweep
+snowstate inventory rebuild [--prefix p] [--all-versions]   # build Inventory for older versions (§6.2.1)
 snowstate version
 ```
 
@@ -746,6 +786,9 @@ retention:
   deleted_days: 30
 audit:
   log_reads: true
+inventory:
+  enabled: true                # extract Inventory on every write (§6.2.1)
+  identity_attributes: [name, fully_qualified_name, arn, self_link]   # id is off by default
 metrics:
   listen: ""                   # empty = serve on main listener
 log:
@@ -875,6 +918,7 @@ Complete them in order, except that a Deferred milestone doesn't block later one
 | M6.5 | **GitHub Actions integration (§8.4).** `workload_identity` auth, sidecar saved-plan portability, abort behaviour, CI context and step summary, `action/setup`, reference workflows, `docs/github-actions.md`, and doctor network-policy hints. | E2E scenarios 9–11 pass in CI, and the `github-wif` job passes against a real account. |
 | M7 | **DEFERRED: `terraform-provider-snowstate` (Pluggable State Storage).** Not planned. Revisit if `state_store` reaches a stable Terraform release, and re-check the pinned alpha in §14.2 first. | §14.2 acceptance passes, and the CI job is non-blocking. |
 | M8 | **One-command install.** The Seed, the Foundation, `snowstate seed`, `snowstate install`, teardown, the recovery runbook, and removing `bootstrap.sql` (§8.5, §10). | The full flow works on a test Install from an empty start, all three recovery drills pass, teardown leaves nothing behind, and CI checks the Foundation on Terraform and OpenTofu. |
+| M9 | **Inventory.** Instances, Dependencies, identifying attributes, outputs, links between states and Provenance captured on every write; `GRAPH_NODES` and `GRAPH_EDGES`; `snowstate inventory rebuild` (§6.2.1). Not required for v1.0. | Real Terraform writes a stack through the sidecar and every Inventory and graph view shows it, a seeded sensitive value appears nowhere in them, the reader role reads the views and none of the tables, `STATE_RESOURCES` keeps its columns, `inventory rebuild` fills in a version written before extraction was on, restores carry Inventory, `gc` removes it, and a state that can't be extracted is still saved. |
 
 The M1–M6 acceptance criteria also include the G7 requirements: `TestImportBoundaries` passes, every frontend goes through `pkg/snowstate/service`, keys follow §4.2, and `LOCKS` follows §6.1.
 

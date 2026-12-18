@@ -97,6 +97,13 @@ func newDoctorCmd() *cobra.Command {
 
 // adminService runs fn with a direct-mode service: Snowflake grants decide.
 func adminService(cmd *cobra.Command, fn func(ctx context.Context, svc *service.Service, p service.Principal, st store.Store) error) error {
+	return adminServiceWithConfig(cmd, func(ctx context.Context, _ *config.Config, svc *service.Service, p service.Principal, st store.Store) error {
+		return fn(ctx, svc, p, st)
+	})
+}
+
+// adminServiceWithConfig is adminService for commands that also need the config.
+func adminServiceWithConfig(cmd *cobra.Command, fn func(ctx context.Context, cfg *config.Config, svc *service.Service, p service.Principal, st store.Store) error) error {
 	cfg, err := loadConfig(cmd, nil, config.ProfileAdmin)
 	if err != nil {
 		return err
@@ -114,7 +121,7 @@ func adminService(cmd *cobra.Command, fn func(ctx context.Context, svc *service.
 	opts.AllowForceUnlock = true
 	svc := service.New(opts)
 	defer svc.Close()
-	return fn(ctx, svc, service.Principal{Name: operator(cfg), Source: "snowflake"}, st)
+	return fn(ctx, cfg, svc, service.Principal{Name: operator(cfg), Source: "snowflake"}, st)
 }
 
 // operator names the person at the CLI for audit rows.
@@ -331,6 +338,29 @@ func newGCCmd() *cobra.Command {
 	}
 	cmd.Flags().Bool("dry-run", false, "report without deleting")
 	addTestStoreFlag(cmd)
+	return cmd
+}
+
+func newInventoryCmd() *cobra.Command {
+	cmd := &cobra.Command{Use: "inventory", Short: "Manage the Inventory of state versions"}
+	rebuild := &cobra.Command{
+		Use: "rebuild", Short: "Build Inventory for versions written before it, or with other rules", Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			prefix, _ := cmd.Flags().GetString("prefix")
+			all, _ := cmd.Flags().GetBool("all-versions")
+			return adminServiceWithConfig(cmd, func(ctx context.Context, cfg *config.Config, svc *service.Service, p service.Principal, _ store.Store) error {
+				r, err := svc.RebuildInventory(ctx, p, service.RebuildOptions{Prefix: prefix, AllVersions: all})
+				if r != nil {
+					fmt.Fprintf(cmd.OutOrStdout(), "built %d, skipped %d, up to date %d, failed %d\n", r.Built, r.Skipped, r.UpToDate, r.Failed)
+				}
+				return app.RebuildHint(err, cfg.Snowflake.Role)
+			})
+		},
+	}
+	rebuild.Flags().String("prefix", "", "only states whose key is or starts with this path")
+	rebuild.Flags().Bool("all-versions", false, "every version in history, not only current ones")
+	addTestStoreFlag(rebuild)
+	cmd.AddCommand(rebuild)
 	return cmd
 }
 

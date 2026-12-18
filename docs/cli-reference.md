@@ -15,6 +15,7 @@ Every `snowstate` command and flag. Configuration keys are covered in full in `s
 | [`lock list`](#snowstate-lock-list), [`release`](#snowstate-lock-release) | Inspect and release locks |
 | [`project create`](#snowstate-project-create), [`list`](#snowstate-project-list) | Manage `schema_per_project` tenancy |
 | [`gc`](#snowstate-gc) | Apply retention and sweep orphan blobs |
+| [`inventory rebuild`](#snowstate-inventory-rebuild) | Build Inventory for older versions, or after a rules change |
 | [`version`](#snowstate-version) | Print version information |
 | [`completion`](#snowstate-completion) | Generate shell completion scripts |
 | [`help`](#snowstate-help) | Show help for any command |
@@ -90,7 +91,8 @@ unless `SNOWSTATE_ALLOW_TEST_STORE=1` is set, and its data is not durable. Never
 
 ## snowstate serve
 
-Runs the long-lived HTTP backend for Terraform and OpenTofu.
+Runs the long-lived HTTP backend for Terraform and OpenTofu. It records no Provenance, because Terraform's http backend
+can't send it; use `exec` where you need to know which repository and commit wrote a version.
 
 ```text
 snowstate serve [flags]
@@ -144,6 +146,11 @@ tls.cert_file: TLS is required on non-loopback listener "0.0.0.0:8080"
 
 Runs one command with a temporary backend on `127.0.0.1`, then shuts it down. It needs no server, and it uses your own
 Snowflake credentials, so Snowflake grants decide what you can reach. Token scopes do not apply.
+
+It records each version's Provenance, readable in the `VERSION_PROVENANCE` view. In a git checkout that is the `origin`
+remote with any credential removed, the commit, the branch, whether the module's directory has uncommitted changes, and
+the module's path in the repository, following a leading `-chdir=`. In GitHub Actions it adds the run link, and takes the
+repository, commit and ref from the run.
 
 ```text
 snowstate exec [flags] -- <command> [args]
@@ -496,6 +503,8 @@ snowstate state pull platform/network/prod | jq '.resources | length'
 Makes a **new** version with the bytes of an old one, so history is never rewritten. If those bytes are already current,
 nothing changes and the current version is reported. It also restores a soft-deleted state.
 
+The restored version carries the source version's Inventory as stored, and its Provenance is `restore`.
+
 It refuses while a lock is held, unless you pass `--force`. The restored state keeps the old serial, so Terraform rejects
 any saved plan made in between.
 
@@ -633,6 +642,32 @@ would remove 0 versions, 0 states, 0 orphan blobs
 
 $ snowstate gc
 removed 0 versions, 0 states, 0 orphan blobs
+```
+
+## snowstate inventory rebuild
+
+Builds the Inventory of versions written before Inventory existed, or before a change to `inventory.identity_attributes`
+or to snowstate's extraction rules. Each version records the rules that built its Inventory, and a version already built
+with the current rules is left alone, so running it again is cheap.
+
+It reads state bodies and replaces stored Inventory, so run it as the Install's admin role (`<database>_ADMIN` for a
+default Install). With another role it fails and says so. It covers current versions of states that aren't deleted,
+and refuses while `inventory.enabled` is off. A state that can't be read, such as an encrypted one, is stored as skipped
+and counted, and isn't tried again until the rules change. A version that can't be loaded, such as one whose stage file
+is missing, is counted as failed and the rest carry on; the command then exits with an error naming each one.
+
+```text
+snowstate inventory rebuild [flags]
+```
+
+| Flag | Default | Description |
+|---|---|---|
+| `--prefix` | all states | Only states whose key is this path or sits under it, such as `team/net`. |
+| `--all-versions` | off | Every version in history, not only current ones. |
+
+```text
+$ snowstate inventory rebuild --prefix team
+built 3, skipped 0, up to date 12, failed 0
 ```
 
 ## snowstate version

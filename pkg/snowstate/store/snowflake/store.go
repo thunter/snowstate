@@ -360,17 +360,18 @@ func (s *Store) GetLock(ctx context.Context, key string) (*store.Lock, error) {
 }
 
 const versionColumns = `VERSION_ID, STATE_KEY, SERIAL, LINEAGE, TF_VERSION, STATE_MD5, SIZE_BYTES,
-  STORAGE, STAGE_PATH, LOCK_ID, CREATED_AT, CREATED_BY, RESTORED_FROM`
+  STORAGE, STAGE_PATH, LOCK_ID, CREATED_AT, CREATED_BY, RESTORED_FROM, INVENTORY_RULES`
 
 func scanVersion(r scanner, extra ...any) (*store.Version, error) {
 	var v store.Version
-	var tf, stage, lockID, by, restored sql.NullString
+	var tf, stage, lockID, by, restored, rules sql.NullString
 	dest := []any{&v.ID, &v.Key, &v.Serial, &v.Lineage, &tf, &v.MD5, &v.SizeBytes,
-		&v.Storage, &stage, &lockID, &v.CreatedAt, &by, &restored}
+		&v.Storage, &stage, &lockID, &v.CreatedAt, &by, &restored, &rules}
 	if err := r.Scan(append(dest, extra...)...); err != nil {
 		return nil, err
 	}
 	v.TFVersion, v.StagePath, v.LockID, v.CreatedBy, v.RestoredFrom = tf.String, stage.String, lockID.String, by.String, restored.String
+	v.InventoryRules = rules.String
 	return &v, nil
 }
 
@@ -696,11 +697,12 @@ func (s *Store) DeleteVersions(ctx context.Context, key string, ids []string) er
 		for _, id := range chunk {
 			args = append(args, id)
 		}
-		_, err := s.exec(ctx, s.db, "gc_versions",
-			"DELETE FROM "+s.dataTable(key, "STATE_VERSIONS")+" WHERE STATE_KEY = ? AND VERSION_ID IN ("+
-				strings.TrimSuffix(strings.Repeat("?,", n), ",")+")", args...)
-		if err != nil {
-			return classify(err)
+		in := " WHERE STATE_KEY = ? AND VERSION_ID IN (" + strings.TrimSuffix(strings.Repeat("?,", n), ",") + ")"
+		// Inventory goes with its version (§6.2.1).
+		for _, table := range []string{"STATE_INSTANCES", "STATE_DEPENDENCIES", "STATE_MODULES", "STATE_OUTPUTS", "STATE_LINKS", "STATE_VERSIONS"} {
+			if _, err := s.exec(ctx, s.db, "gc_versions", "DELETE FROM "+s.dataTable(key, table)+in, args...); err != nil {
+				return classify(err)
+			}
 		}
 	}
 	return nil

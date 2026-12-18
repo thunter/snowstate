@@ -489,3 +489,156 @@ the Seed role rather than `SECURITYADMIN`, uses `<DB>_` names, gives `<DB>_ADMIN
 of it has been run, which the operator guide says. The `migrate` hint only fires on `003001`, a missing privilege, not
 on `002003`, which Snowflake also uses for a missing object, and it covers an admin role that is short of a grant, such
 as `CREATE HYBRID TABLE` (D64).
+
+## M9: Inventory
+
+**D80. Inventory is extracted when a state is written, in the core, and stored (changes §6.2 in v1.4).**
+`STATE_RESOURCES` parsed every current state body on each query, so anything querying it needed the state, which holds
+secrets, and it silently left out stage-stored states. Extracting in Snowflake with streams, tasks or a dynamic table
+would run a warehouse on a schedule, couldn't handle stage-stored states cleanly, and would put the sensitive-data rules
+in SQL. Extracting in the frontend-neutral core covers every state, keeps the rules in one tested place, and gives a
+future provider frontend the same behaviour. The cost is a little more work on each write.
+
+**D81. Inventory is kept per version, and a failed extraction never blocks a write.** Per version makes history and
+"what changed" queryable, and `gc` keeps its size in step with retention. A state that can't be read, such as one
+OpenTofu has encrypted, is saved as before with extraction marked skipped and a reason, because storing state is the
+backend's main job.
+
+**D82. Only structure and an allowlist of identifying attributes are captured.** §6.2.1 has the rules. Attribute values
+can hold secrets, so the allowlist is short, holds only short strings, and leaves out `id`, which is the most universal
+identifier but is sometimes a credential, such as an AWS access key ID. Anything the state marks sensitive is skipped
+whatever the allowlist says. Output values are never captured, because Terraform's sensitive flag is easy to forget.
+Links between states record only the target's state key, or the backend type for other backends, because a remote
+state's configuration can hold a backend password.
+
+**D83. The visualisation reads only `GRAPH_NODES` and `GRAPH_EDGES`.** The storage tables follow the state's shape, with
+Dependencies running from an Instance to a Resource, which graph libraries can't draw directly. The graph views resolve
+both ends to the same kind of node at two levels, give nodes IDs that hold across versions, and carry parent links for
+grouping. Keeping the visualisation on these two views lets storage change without breaking it.
+
+**D84. `STATE_RESOURCES` is built from stored Instances, with a fallback, and keeps its grants.** Migration 2 adds
+`STATE_INSTANCES`, `CURRENT_INSTANCES` and Inventory columns on `STATE_VERSIONS`, and replaces `STATE_RESOURCES` with
+`COPY GRANTS`, so a reader grant made on the old view survives. The view keeps its columns. Extracted versions come from
+`STATE_INSTANCES`, which now includes stage-stored states. Any other inline version, not yet extracted or skipped, falls
+back to parsing its body as the view always did, so nothing disappears before `snowstate inventory rebuild`. A Resource
+with no Instances is no longer listed, because the view is built from Instances: it manages nothing. Index keys are kept
+as Terraform writes them in an address, `0` or `"blue"`, so numbers and strings stay distinct, and a deposed object
+keeps its deposed key so it can be told apart from the current one.
+
+**D85. Inventory can never fail a state write.** Text columns in `STATE_INSTANCES` are unbounded, because a long
+`for_each` key or a deep module path would otherwise be rejected and roll back the whole write. A skip reason is a fixed
+message, because the JSON decoder's own error can quote part of the state. Instance rows are written with the version
+insert, which is step 3 in §6.4 rather than a separate step 6, inside the same transaction. Project roles in
+`schema_per_project` get `SELECT, INSERT` on `STATE_INSTANCES`, never `UPDATE` or `DELETE`, so Inventory is append-only
+like the rest of history. `gc` deletes Inventory rows with their versions, and a restore extracts Inventory from the
+restored body. #24 adds Provenance to restores. `inventory.enabled` and the allowlist arrive with #21, and extraction
+runs before the no-op check in §6.4, so an identical write is parsed for nothing.
+
+**D86. The graph views have a level column, IDs of their own per kind, and match Dependencies on configuration
+addresses.** Real Terraform records a Dependency on a repeated module without the module's keys, as
+`module.zone.terraform_data.route`, while its Instances sit at `module.zone["a.b"]...`, so every Instance also stores
+its configuration address, and Dependencies resolve on that. A Dependency on a repeated module therefore reaches every
+copy. One `LEVEL` column, rather than separate views per level, keeps the visualisation's contract to two views, and
+repeating state and module rows at both levels means filtering one level always gives a whole graph. An Instance without
+an index key would otherwise share its Resource's ID, which graph libraries can't handle, so Instance IDs end in
+`#instance`, or `#deposed:<key>`. Dependencies from deposed objects are left out, because those objects are on their way
+out. Module paths are split only between modules, so a key holding a dot, such as `"a.b"`, stays whole.
+
+**D87. Dependencies are resolved in extraction, and dangling ones end at a placeholder node.** Matching on configuration
+addresses in SQL linked a Dependency inside a repeated module to every copy, but Terraform records one inside
+`module.zone["a"]` on `module.zone.y` without the key, meaning its own copy's `y`. Extraction now resolves each
+Dependency to the Resources it means, keeping to the source's own copy wherever their module paths agree, and stores one
+row per target with `TO_RESOURCE`, or none when it is gone. This rule lives in Go, where it is unit tested. A dangling
+edge would otherwise point at a node that doesn't exist, which Cytoscape, vis and d3 reject or drop, so each one gets a
+node of kind `missing`. A Resource whose only object is deposed still counts as a target. `RulesVersion` is 2, because
+extraction now captures more, and `INVENTORY_ROWS` counts Instance, Dependency and module rows. Identifying attributes
+join the graph with #21, and the graph views are combined in `CONTROL` with #26. Project roles in `schema_per_project`
+get table access, as they already do for `STATE_INSTANCES`, because in direct mode they write these rows themselves.
+
+**D88. Identifying attributes are read safely, and the rules version is a fingerprint.** Only allowlisted attribute
+names are ever decoded; everything else in an attribute block stays raw bytes. A value is kept only if it is a non-empty
+string of 256 characters or fewer, counted in characters, not bytes. Terraform and OpenTofu both record sensitive paths
+as lists of steps, and a lone step is read too. Any path counts from its first step, so a nested sensitive value hides
+its whole top-level attribute. An empty path means the whole object, and markings that can't be read are treated the
+same way: nothing is kept for that Instance, because there's no way to tell what is safe. The real-tool fixtures use
+`random_password`, `tls_private_key` and a sensitive input; their secret values were replaced with `SECRET-` markers
+before committing, so no real key reaches the repository, while the sensitive markings are exactly as the tools wrote
+them. Because the allowlist is configurable, the rules version is the code version plus the sorted allowlist as JSON, so
+no two lists share one and changing either marks older Inventory as out of date. The column is called
+`IDENTIFYING_ATTRIBUTES`, not identity, because newer Terraform records its own resource identity in state. A Resource
+node shows its Instance's identifying attributes only when it has exactly one current object; deposed objects don't
+count. `inventory.enabled: false` saves versions with no Inventory, so `STATE_RESOURCES` lists them through the
+fallback, as before Inventory existed.
+
+**D89. Outputs keep no value, and a link keeps only a state key.** Real Terraform and OpenTofu both store a
+`terraform_remote_state` configuration's password in plain text, unmarked as sensitive, so extraction decodes only the
+`address` field, only for the `http` backend, and keeps nothing of it but the path after `/v1/states/`, once it passes
+the state key rules; an escaped or traversing path gives no key. The host isn't checked, because an Install can't know
+its own public address, so a path that names a local key is matched to it. A `config` the state marks sensitive gives no
+key, and if `backend` is marked sensitive or the markings can't be read, the link keeps only its source. Links to other
+backends record the backend type. Output types are kept as compact JSON. The real-tool fixtures came from a snowstate
+server on loopback with the in-memory test store, so the http backend data is exactly what the tools write. A target is
+in the graph only when it is a current state whose current version has extracted Inventory (`GRAPH_STATES`); otherwise
+the edge ends at a placeholder the reader owns, `<reader>#state:<target>`, so two readers never share an ID and a
+deleted target never clashes with its own history. Links resolve against current states, even in the history views, so a
+past version's edge can turn dangling after a later delete; they resolve only within one schema until #26.
+`INVENTORY_ROWS` now counts every Inventory row, outputs and links included. `codeVersion` is 5.
+
+**D90. Provenance comes from the sidecar, git is asked narrowly, and nothing doubtful is kept.** Only the sidecar runs
+where Terraform does, so only it records Provenance; a server records none. Git is run in the module's directory, which
+follows a leading `-chdir=`, and the module path comes from `git rev-parse --show-prefix` rather than comparing
+directories, which differ through symlinks such as macOS's `/var`. "Uncommitted changes" covers the module's directory
+and new files, but not `.terraform/`, which every run creates; when git can't answer it is unknown (NULL), not clean. A
+remote keeps no password, query or fragment, and no user name for http or https, where it is usually a token; an ssh
+login name is kept. A URL that won't parse may still hold a credential, so none of it is kept. In GitHub Actions the
+run's repository, commit and ref replace git's, its run link names the attempt, and the checkout's module path and
+changes are kept only when the checkout is the run's own repository, so a workflow that checks out another repository
+doesn't mix the two. On `pull_request` events GitHub's commit is the merge commit it builds, which is recorded as given.
+All git calls share one five-second limit, run without optional locks so they never block the operator's git, and are
+stopped soon after the limit even if git hangs. Restores record their own Provenance (D91).
+
+**D91. A restore copies its source's Inventory, and its Provenance is `restore`.** The restored version's Inventory is
+the source version's, copied by the store in the same transaction (in Snowflake an `INSERT … SELECT`, so the rows never
+leave it) rather than built again from the body. Its rules fingerprint is the source's too, so `inventory rebuild` sees
+exactly which restored versions are out of date; a source with no Inventory gives a restore with none, left for the
+rebuild, and a restore copies the stored Inventory even while `inventory.enabled` is off, since nothing is extracted. The restored version's Provenance has source `restore` and nothing else: the operator is its `CREATED_BY` and
+the source version its `RESTORED_FROM`, both shown in `VERSION_PROVENANCE`. The source's repository and commit are not
+copied, because the restore was not run from that commit; they are one join away through `RESTORED_FROM`.
+
+**D92. `inventory rebuild` replaces Inventory per version, as the admin role, and trusts the fingerprint.** Each version
+is rebuilt in its own transaction: its Inventory columns are updated, then its Inventory rows deleted and written again.
+Updating the version's row first takes its lock, so a second rebuild of the same version waits and then deletes the
+first one's rows, rather than both adding theirs. A run stopped partway leaves every version either as it was or fully
+rebuilt, and the next run picks up where it stopped. A version that can't be loaded, such as one whose stage blob is
+missing, is counted as failed and the run carries on, ending with an error that names each one; a refusal from
+Snowflake stops it at once, since every other version would be refused too. In `schema_per_project`, project roles have
+neither UPDATE on `STATE_VERSIONS` nor DELETE on the Inventory tables (D85), so a rebuild with one fails with a hint
+naming the admin role. In a default Install the runtime role `<DB>_SVC` has DML on every table, so a rebuild would work
+as it too; the CLI runs it with the admin profile all the same, and the docs name `<DB>_ADMIN`. A role that can't see the tables at all gets Snowflake's "does not exist or
+not authorized", which also means a wrong database or schema, so like `migrate` it gets no hint. A version is up to
+date when its stored fingerprint equals the current rules', including one stored as skipped: a version's body never
+changes and extraction is deterministic, so reading an encrypted state again on every run would only give the same
+answer. Changing the rules, or a new code version, makes everything due. `--prefix` matches whole path segments, as
+`state list --prefix` does, and states the principal can't administer are left out, as in `state list`. Deleted
+states are left out, since `gc` will remove them. The rebuild refuses while `inventory.enabled` is off, rather than
+appear to succeed while building nothing. One `INVENTORY_REBUILD` audit row records the options, the counts and any
+error. The real-Snowflake test proves the rebuild, and a unit test proves the hint against Snowflake's "insufficient
+privileges" error; a refusal on a real lesser role is left to the reader-role checks in #26.
+
+**D93. Combined Inventory views re-resolve links, are rebuilt by `migrate`, and the reader is granted them by hand.** In
+`schema_per_project`, `CONTROL` has every Inventory and graph view combined across project schemas with `UNION ALL`,
+as `STATE_RESOURCES` was. Each project decides whether a link's target is in the graph from its own `GRAPH_STATES`, so
+a link to a state in another project is dangling there; the combined `CURRENT_STATE_LINKS` and graph views resolve it
+again against the combined `GRAPH_STATES`. In the graph views that drops the reader's `missing` placeholder, known by
+having no parent, and points the `reads state` edge at the real state's node. The project views keep their own
+answer, because a project role sees only its own schema. `project create` rebuilt the combined view before, but an
+Install upgraded to Inventory already has its projects, so `migrate` now rebuilds the combined views too. They use
+`COPY GRANTS`. The Foundation's future grant to `<DB>_READER` covers `BACKEND` only and `schema_per_project` isn't in
+the Foundation yet, so the operator guide gives the grants on `CONTROL`. The real-Snowflake tests prove a role with only
+the reader's grants reads every view, in a default schema and through `CONTROL`, and no table or stage. They create
+that role themselves and skip when `SNOWSTATE_IT_ROLE` can't. Views run with their owner's rights, which is
+why the reader reaches project data through `CONTROL` without any grant on a project schema. The real-Terraform check keeps its secret
+in `terraform_data`, whose values are typed objects that no allowlist would keep, so it proves nothing reaches the
+views by any path; that a sensitive marking wins over the allowlist is proven by the extraction tests on fixtures real
+Terraform and OpenTofu wrote, since showing it end to end would need a provider download. `migrate --dry-run` reports
+migrations only, not the combined views it would rebuild.

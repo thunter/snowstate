@@ -21,6 +21,7 @@ import (
 	"github.com/thunter/snowstate/internal/ci"
 	"github.com/thunter/snowstate/internal/config"
 	"github.com/thunter/snowstate/internal/obs"
+	"github.com/thunter/snowstate/internal/provenance"
 	"github.com/thunter/snowstate/pkg/snowstate/keys"
 	"github.com/thunter/snowstate/pkg/snowstate/service"
 	"github.com/thunter/snowstate/pkg/snowstate/store"
@@ -126,6 +127,11 @@ func Run(ctx context.Context, opts Options) (int, error) {
 		svcOpts.AuditDetail = run.AuditDetail()
 		svcOpts.AcquiredBy = run.AcquiredBy()
 	}
+	wd, err := os.Getwd()
+	if err != nil {
+		wd = "."
+	}
+	svcOpts.Provenance = provenance.Detect(ctx, provenance.ModuleDir(opts.Args, wd), os.Getenv, provenance.Git)
 	svc := service.New(svcOpts)
 	defer svc.Close()
 

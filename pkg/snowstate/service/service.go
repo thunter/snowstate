@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/thunter/snowstate/pkg/snowstate/ids"
+	"github.com/thunter/snowstate/pkg/snowstate/inventory"
 	"github.com/thunter/snowstate/pkg/snowstate/keys"
 	"github.com/thunter/snowstate/pkg/snowstate/store"
 )
@@ -121,8 +122,16 @@ type Options struct {
 	LockTTL                time.Duration
 	LogReads               bool
 	Retention              Retention
-	Logger                 *slog.Logger
-	Hooks                  Hooks
+	// InventoryRules says what extraction keeps; nil means the defaults, for
+	// frontends other than the CLI, which always passes its configuration.
+	InventoryRules *inventory.Rules
+	// InventoryDisabled saves versions with no Inventory at all.
+	InventoryDisabled bool
+	// Provenance is recorded on every version this service writes, when the
+	// frontend knows where the code came from.
+	Provenance *store.Provenance
+	Logger     *slog.Logger
+	Hooks      Hooks
 
 	// AcquiredBy overrides ACQUIRED_BY on locks. The CI context uses it.
 	AcquiredBy string
@@ -329,6 +338,8 @@ func (s *Service) Put(ctx context.Context, p Principal, key, lockID string, body
 		LockID:    lockID,
 		CreatedBy: p.Name,
 	}
+	v.Inventory = s.extract(body)
+	v.Provenance = s.opts.Provenance
 	if err := s.placeBlob(ctx, v, body); err != nil {
 		return nil, err
 	}
@@ -878,4 +889,22 @@ func statusOf(err error) int {
 		return 503
 	}
 	return 500
+}
+
+// extract returns a version's Inventory, or nil when Inventory is switched
+// off. Extraction never fails: an unreadable state gets a skipped Inventory,
+// because storing state comes first (D81).
+func (s *Service) extract(body []byte) *store.Inventory {
+	if s.opts.InventoryDisabled {
+		return nil
+	}
+	inv := inventory.Extract(body, s.rules())
+	return &inv
+}
+
+func (s *Service) rules() inventory.Rules {
+	if s.opts.InventoryRules != nil {
+		return *s.opts.InventoryRules
+	}
+	return inventory.DefaultRules()
 }

@@ -152,3 +152,18 @@ func TestCreateProjectValidates(t *testing.T) {
 	_, err = split.CreateProject(ctx, ProjectRequest{Name: "x", Role: "R; DROP"})
 	require.Error(t, err)
 }
+
+func TestProjectRolesCanWriteAndReadInventory(t *testing.T) {
+	st := New(Options{Database: "D", Schema: "S", Tenancy: TenancySchemaPerProject})
+	writer := strings.Join(st.Grants("P_X", "R", []string{"read", "write", "lock"}), "\n")
+	assert.Contains(t, writer, "GRANT SELECT, INSERT ON TABLE D.P_X.STATE_INSTANCES TO ROLE R")
+	for _, line := range strings.Split(writer, "\n") {
+		if strings.Contains(line, "STATE_INSTANCES") {
+			assert.NotContains(t, line, "UPDATE", "Inventory is history too")
+			assert.NotContains(t, line, "DELETE", "Inventory is history too")
+		}
+	}
+	reader := strings.Join(st.Grants("P_X", "R", []string{"read", "lock"}), "\n")
+	assert.Contains(t, reader, "GRANT SELECT ON TABLE D.P_X.STATE_INSTANCES TO ROLE R")
+	assert.NotContains(t, reader, "INSERT ON TABLE D.P_X.STATE_INSTANCES")
+}

@@ -128,3 +128,21 @@ func TestIsLoopback(t *testing.T) {
 	assert.False(t, IsLoopback("10.0.0.1:80"))
 	assert.False(t, IsLoopback("garbage"))
 }
+
+func TestInventorySettings(t *testing.T) {
+	c := Defaults()
+	assert.True(t, c.Inventory.Enabled)
+	assert.Equal(t, []string{"name", "fully_qualified_name", "arn", "self_link"}, c.Inventory.IdentityAttributes)
+
+	path := filepath.Join(t.TempDir(), "c.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("inventory:\n  enabled: false\n  identity_attributes: []\n"), 0o600))
+	c2, err := Load(path, nil)
+	require.NoError(t, err)
+	assert.False(t, c2.Inventory.Enabled)
+	assert.Empty(t, c2.Inventory.IdentityAttributes, "an empty list keeps no identifying attributes")
+
+	require.NoError(t, os.WriteFile(path, []byte("inventory:\n  identity_attributes: [id, name]\n"), 0o600))
+	c3, err := Load(path, nil)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"id", "name"}, c3.Inventory.IdentityAttributes)
+}

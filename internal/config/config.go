@@ -18,6 +18,8 @@ import (
 	"github.com/knadh/koanf/providers/env/v2"
 	"github.com/knadh/koanf/providers/file"
 	"github.com/knadh/koanf/v2"
+
+	"github.com/thunter/snowstate/pkg/snowstate/inventory"
 )
 
 // DefaultConfigFile is used when --config is not given and the file exists.
@@ -36,6 +38,7 @@ type Config struct {
 	Limits    Limits    `koanf:"limits"`
 	Retention Retention `koanf:"retention"`
 	Audit     Audit     `koanf:"audit"`
+	Inventory Inventory `koanf:"inventory"`
 	Metrics   Metrics   `koanf:"metrics"`
 	Log       Log       `koanf:"log"`
 }
@@ -146,6 +149,14 @@ type Audit struct {
 	LogReads bool `koanf:"log_reads"`
 }
 
+// Inventory configures what is extracted from each state version (SPEC §6.2.1).
+type Inventory struct {
+	Enabled bool `koanf:"enabled"`
+	// IdentityAttributes is the allowlist of identifying attributes kept per
+	// Instance. Anything the state marks sensitive is skipped regardless.
+	IdentityAttributes []string `koanf:"identity_attributes"`
+}
+
 // Metrics configures the Prometheus endpoint.
 type Metrics struct {
 	Listen string `koanf:"listen"`
@@ -193,6 +204,7 @@ func Defaults() Config {
 		Limits:    Limits{MaxStateBytes: 256 << 20},
 		Retention: Retention{KeepVersions: 100, DeletedDays: 30},
 		Audit:     Audit{LogReads: true},
+		Inventory: Inventory{Enabled: true, IdentityAttributes: inventory.DefaultRules().IdentityAttributes},
 		Log:       Log{Level: "info", Format: "json"},
 	}
 }
