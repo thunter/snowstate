@@ -30,17 +30,35 @@ func checkBlobPath(p string) error {
 
 func (s *Store) stage(key string) string { return "@" + s.dataTable(key, "STATE_BLOBS") }
 
-// PutBlob implements store.Store. PUT with a stream takes the object name from
-// the base name of the file URL.
+// PutBlob implements store.Store. The body is already gzipped, so the driver
+// stores it as given rather than compressing it again.
 func (s *Store) PutBlob(ctx context.Context, key, versionID string, gz []byte) (string, error) {
 	p := key + "/" + versionID + ".json.gz"
 	if err := checkBlobPath(p); err != nil {
 		return "", err
 	}
-	stmt := fmt.Sprintf("PUT 'file:///snowstate/%s' '%s/%s' AUTO_COMPRESS=FALSE SOURCE_COMPRESSION=GZIP OVERWRITE=TRUE",
-		path.Base(p), s.stage(key), path.Dir(p))
+	cfg := sf.UploadStreamConfig{
+		DestPrefix:  path.Dir(p),
+		Compression: sf.CompressionNone,
+		Overwrite:   sf.ConfigBoolTrue,
+	}
 	err := retry(ctx, func() error {
-		_, err := s.exec(sf.WithFilePutStream(ctx, bytes.NewReader(gz)), s.db, "blob_put", stmt)
+		c, collect := s.tagged(ctx, "blob_put")
+		defer collect()
+		conn, err := s.db.Conn(c)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = conn.Close() }()
+		start := time.Now()
+		err = conn.Raw(func(raw any) error {
+			sc, ok := raw.(sf.SnowflakeConnection)
+			if !ok {
+				return errors.New("snowflake: driver connection has no UploadStream")
+			}
+			return sc.UploadStreamWithConfig(c, s.stage(key), path.Base(p), bytes.NewReader(gz), cfg)
+		})
+		s.observe("blob_put", start, err)
 		return err
 	})
 	if err != nil {
