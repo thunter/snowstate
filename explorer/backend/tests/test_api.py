@@ -1,13 +1,20 @@
 """API tests against the real snowstate backends (no mocks).
 
-Needs the `snowstate_dev` connection (override with SNOWFLAKE_CONNECTION_NAME)
-and the demo data from demo-data/generate.sh in TF_STATE_DEV.DEMO_BACKEND.
+Skipped unless SNOWFLAKE_CONNECTION_NAME names a snow CLI connection (for
+example snowstate_dev). Needs the demo data from demo-data/generate.sh in TF_STATE_DEV.DEMO_BACKEND.
 """
+
+import os
 
 import pytest
 from fastapi.testclient import TestClient
 
 import main
+
+pytestmark = pytest.mark.skipif(
+    not os.environ.get("SNOWFLAKE_CONNECTION_NAME"),
+    reason="needs real Snowflake: set SNOWFLAKE_CONNECTION_NAME to a snow CLI connection",
+)
 
 DEMO = "TF_STATE_DEV.DEMO_BACKEND"
 SAMPLE = "TF_STATE_DEV.SAMPLE_BACKEND"

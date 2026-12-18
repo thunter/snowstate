@@ -852,37 +852,46 @@ func TestChangedCodeScript(t *testing.T) {
 		git("commit", "-q", "--allow-empty", "-m", "c")
 		return git("rev-parse", "HEAD")
 	}
-	check := func(want string, base, head string) {
+	check := func(wantCode, wantExplorer string, base, head string) {
 		t.Helper()
 		cmd := exec.Command(script, base, head)
 		cmd.Dir = dir
 		out, err := cmd.Output()
 		require.NoError(t, err)
-		assert.Equal(t, "code="+want+"\n", string(out), "%s..%s", base, head)
+		assert.Equal(t, "code="+wantCode+"\nexplorer="+wantExplorer+"\n", string(out), "%s..%s", base, head)
 	}
 
 	git("init", "-q")
 	base := commit("main.go")
 
 	docs := commit("docs/a.md", "docs/statey.jpg", "README.md", "LICENSE", "NOTICE", "sub/dir/notes.md")
-	check("false", base, docs)
+	check("false", "false", base, docs)
 
 	mixed := commit("README.md", "main.go")
-	check("true", docs, mixed)
+	check("true", "false", docs, mixed)
 
 	workflow := commit(".github/workflows/ci.yml")
-	check("true", mixed, workflow)
+	check("true", "true", mixed, workflow) // CI changes run every job, Explorer's included
 
 	lookalike := commit("docsfile.txt")
-	check("true", workflow, lookalike)
+	check("true", "false", workflow, lookalike)
+
+	explorerDocs := commit("explorer/README.md")
+	check("false", "false", lookalike, explorerDocs)
+
+	explorer := commit("explorer/backend/main.py")
+	check("true", "true", explorerDocs, explorer)
+
+	explorerLookalike := commit("explorers.txt", "pkg/explorer/x.go")
+	check("true", "false", explorer, explorerLookalike)
 
 	empty := commit()
-	check("true", lookalike, empty) // nothing changed, so do not claim it is safe
+	check("true", "true", explorerLookalike, empty) // nothing changed, so do not claim it is safe
 
 	// Anything unknown runs everything.
-	check("true", "", empty)
-	check("true", "0000000000000000000000000000000000000000", empty)
-	check("true", "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef", empty)
+	check("true", "true", "", empty)
+	check("true", "true", "0000000000000000000000000000000000000000", empty)
+	check("true", "true", "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef", empty)
 }
 
 func TestCIGateScript(t *testing.T) {

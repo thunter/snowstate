@@ -1,6 +1,6 @@
 # Snowstate Explorer
 
-A read-only web UI for [snowstate](../sf_tf_backend), the Terraform/OpenTofu
+A read-only web UI for [snowstate](../README.md), the Terraform/OpenTofu
 state backend that stores state in Snowflake. It runs as a Snowflake App
 Runtime (SAR) app: users sign in with their Snowflake login (SSO), and the app
 reads the backend's tables and views with its own role.
@@ -25,6 +25,13 @@ reads the backend's tables and views with its own role.
 identifying attributes or dependencies changed. snowstate never stores
 attribute values, so the app can't show a full plan diff, and it never reads
 state bodies.
+
+## Authority
+
+Explorer is part of the snowstate repo. The root `SPEC.md` (§14.4, milestone M10)
+and ADR 0001 describe its design, `GLOSSARY.md` defines its terms, and
+`pkg/snowstate/store/snowflake/migrations/*.sql` define the views it reads.
+Where this README and those disagree, they win.
 
 ## Layout
 
@@ -58,8 +65,15 @@ cd frontend && npm ci && npm run dev
 ## Demo data
 
 ```bash
+make -C .. build   # the generator uses the repo's bin/snowstate (or SNOWSTATE_BIN)
+export SNOWSTATE_SNOWFLAKE__ACCOUNT=... SNOWSTATE_SNOWFLAKE__USER=... \
+       SNOWSTATE_SNOWFLAKE__PRIVATE_KEY_PATH=...
 demo-data/generate.sh
 ```
+
+The target database and schema come from `demo-data/snowstate.yaml`. The script
+refuses any database whose name lacks a `DEMO` or `DEV` word, because its last
+step writes snowstate's tables directly.
 
 The script runs snowstate's migrations, then 69 real `terraform apply` runs
 through `snowstate exec` against free `terraform_data` stand-in resources:
@@ -69,8 +83,8 @@ includes a restore and an apply killed mid-run, which leaves its lock held.
 
 The runs all happen within minutes, so the script finishes with
 `.work/backdate.sql`. That script spreads the timestamps (and fills in
-plausible authors) over about 90 days, and it only ever touches the demo
-schema. Re-running the script replays the story on top of the existing
+plausible authors) over about 90 days, and it only ever touches
+the configured demo or dev schema. Re-running the script replays the story on top of the existing
 history.
 
 ## Tests

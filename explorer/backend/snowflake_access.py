@@ -7,6 +7,7 @@ change; see SNOWSTATE_RIGHTS in config.py.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import queue
 import threading
@@ -18,8 +19,12 @@ import snowflake.connector
 TOKEN_FILE = Path("/snowflake/session/token")
 CALLER_TOKEN_HEADER = "sf-context-current-user-token"
 _DEPLOYED_ENV = ("SNOWFLAKE_ACCOUNT", "SNOWFLAKE_HOST", "SNOWFLAKE_DATABASE", "SNOWFLAKE_SCHEMA")
-_OPTIONAL_ENV = {"database": "SNOWFLAKE_DATABASE", "schema": "SNOWFLAKE_SCHEMA",
-                 "protocol": "SNOWFLAKE_PROTOCOL", "port": "SNOWFLAKE_PORT"}
+_OPTIONAL_ENV = {
+    "database": "SNOWFLAKE_DATABASE",
+    "schema": "SNOWFLAKE_SCHEMA",
+    "protocol": "SNOWFLAKE_PROTOCOL",
+    "port": "SNOWFLAKE_PORT",
+}
 
 
 def in_container() -> bool:
@@ -87,10 +92,8 @@ class OwnerPool:
             conn = None
         finally:
             if conn is not None:  # an exception escaped; don't reuse a possibly broken session
-                try:
+                with contextlib.suppress(Exception):  # closing is best effort; the original error matters
                     conn.close()
-                except Exception:
-                    pass
             self._sem.release()
 
 

@@ -1,21 +1,24 @@
 # AGENTS.md
 
-Snowstate Explorer: a read-only web UI over **snowstate**, a Terraform/OpenTofu
-state backend that stores state in Snowflake. The backend lives at
-`~/projects/sf_tf_backend` and is a separate project, so treat it as read-only
-from here. Its `SPEC.md`, `GLOSSARY.md` and
-`pkg/snowstate/store/snowflake/migrations/*.sql` are the authority on the data
-model. Run, test and deploy commands are in `README.md`.
+Explorer: the read-only web UI over **snowstate**, a Terraform/OpenTofu state
+backend that stores state in Snowflake. Explorer lives in `explorer/` inside the
+snowstate repo. The repo root's `SPEC.md` (§14.4 is Explorer's milestone, M10),
+`GLOSSARY.md`, ADR 0001 and `pkg/snowstate/store/snowflake/migrations/*.sql`
+are the authority on the design and the data model, and the root `CLAUDE.md`
+rules apply here too. Run, test and deploy commands are in `README.md`.
 
-## Status (as of 2026-11-25)
+## Status (as of 2026-12-19)
 
-- Built and verified locally against real data. Nothing has been committed to
-  git yet. Ask before the first commit.
-- **Not deployed.** The SAR deploy is fully prepared (see Deploy). The user
-  paused it over the serverless 1-hour idle billing minimum, because this is a
-  personal account. For now they prefer to run the app locally.
+- Moved into the snowstate repo (#33). M10's tickets are sub-issues of #31.
+- **Not deployed.** The user paused the SAR deploy over the serverless 1-hour
+  idle billing minimum, because this is a personal account. For now they prefer
+  to run the app locally.
 - The one-off ACCOUNTADMIN script `sql/00_accountadmin_setup.sql` **has been
-  run**, so the role, schemas, grants and build EAI all exist.
+  run** on the dev account. M10 replaces it and deletes it (#40). Until #34,
+  the app still reads the `STATES`, `LOCKS` and `AUDIT_LOG` tables, which M10
+  replaces with views.
+- Lint with `uvx ruff@0.17.8 check backend demo-data` (rules in `ruff.toml`).
+  The demo generator refuses any database not marked demo or dev.
 
 ## Decisions and why
 

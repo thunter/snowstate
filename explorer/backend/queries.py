@@ -67,7 +67,8 @@ def versions(b: Backend, keys: list[str]) -> list[dict]:
         s = stats.get(r["version_id"])
         r["changes"] = (
             {"added": s["added"], "removed": s["removed"], "changed": s["changed"], "total": s["total"]}
-            if s else None  # no Inventory for this version
+            if s
+            else None  # no Inventory for this version
         )
     return rows
 

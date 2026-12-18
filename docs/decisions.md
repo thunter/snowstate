@@ -656,3 +656,13 @@ person's own role. `install --explorer` deploys it: Terraform owns the objects a
 the app, because the provider has no resource for app services. Snowflake builds the app remotely, as SAR documents;
 an integration for that build is the account owner's choice, and snowstate never creates one (ADR 0001).
 Deferred: a Native App, caller's rights on SAR (until there are protected workspaces), and a Go server.
+
+**D96. Explorer's move into the repo (#33).** Explorer's one commit was imported with `git subtree`, rewritten first to
+drop personal details (account ID, username, key and home paths) and its Cortex Code planning note; its uncommitted
+estate Resources view came across as a second commit. The demo generator refuses a database unless a `DEMO` or `DEV`
+word is in its name, checking the database snowstate will really use: `SNOWSTATE_SNOWFLAKE__DATABASE` when set, else the
+config's `snowflake` section. Explorer's Python lint is ruff 0.17.8 with its rules in `explorer/ruff.toml`, so an
+upgrade can't change them unannounced. CI runs Explorer's checks when `explorer/` or `.github/` changes; Explorer's
+server tests need real Snowflake and skip without `SNOWFLAKE_CONNECTION_NAME`, so CI runs the diff and demo-guard tests
+only. A change under `explorer/` still runs the Go jobs too, the safe default until `install --explorer` (#37) settles
+what Go code depends on it.

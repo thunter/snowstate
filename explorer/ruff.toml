@@ -1,0 +1,9 @@
+# Explorer's Python lint. CI runs this exact ruff version.
+required-version = "==0.17.8"
+target-version = "py313"
+line-length = 120
+src = ["backend", "demo-data"]
+
+[lint]
+# Ruff 0.17's default rule set, which Explorer was written against.
+extend-select = ["I", "S110", "BLE"]

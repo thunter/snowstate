@@ -11,6 +11,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       code: ${{ steps.diff.outputs.code }}
+      explorer: ${{ steps.diff.outputs.explorer }}
     steps:
       - uses: actions/checkout@v7
         with: { fetch-depth: 0 }
@@ -98,10 +99,35 @@ jobs:
       - uses: docker/setup-buildx-action@v4
       - name: Builds for every image platform
         run: make image-multiarch VERSION=ci
+  explorer:
+    # Explorer's Python and TypeScript checks, only when explorer/ changes.
+    needs: changes
+    if: needs.changes.outputs.explorer == 'true'
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: explorer } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22 # SAR runs Node.js 22
+          cache: npm
+          cache-dependency-path: explorer/frontend/package-lock.json
+      - run: uvx ruff@0.17.8 check backend demo-data
+      - run: uvx ruff@0.17.8 format --check backend demo-data
+      - run: >-
+          uv run --no-project --python 3.13 --with-requirements backend/requirements.txt
+          --with pytest --with httpx python -m pytest -q backend/tests demo-data/tests
+      - run: npm ci --no-audit --no-fund
+        working-directory: explorer/frontend
+      - run: npm run build # type check, then build
+        working-directory: explorer/frontend
+      - run: npm test
+        working-directory: explorer/frontend
   ci-ok:
     # The required check. It always runs, so it also reports docs-only changes.
     if: always()
-    needs: [changes, lint, test, vuln, e2e, foundation, build, image]
+    needs: [changes, lint, test, vuln, e2e, foundation, build, image, explorer]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

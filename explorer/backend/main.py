@@ -79,8 +79,12 @@ def states(backend: str | None = None):
 def timeline(keys: str, backend: str | None = None):
     b = db.resolve(backend)
     ks = _keys(keys)
-    return {"backend": b.id, "versions": queries.versions(b, ks), "events": queries.audit(b, ks),
-            "locks": [l for l in queries.locks(b) if l["state_key"] in ks]}
+    return {
+        "backend": b.id,
+        "versions": queries.versions(b, ks),
+        "events": queries.audit(b, ks),
+        "locks": [l for l in queries.locks(b) if l["state_key"] in ks],
+    }
 
 
 @app.get("/api/versions/{version_id}")
@@ -98,8 +102,12 @@ def graph(version: str, backend: str | None = None, level: str = Query("instance
 
 
 @app.get("/api/diff")
-def graph_diff(to: str, backend: str | None = None, from_: str | None = Query(None, alias="from"),
-               level: str = Query("instance", pattern="^(resource|instance)$")):
+def graph_diff(
+    to: str,
+    backend: str | None = None,
+    from_: str | None = Query(None, alias="from"),
+    level: str = Query("instance", pattern="^(resource|instance)$"),
+):
     """Diff `to` against `from`, or against nothing (everything added) when `from` is absent."""
     b = db.resolve(backend)
     after = queries.graph(b, to, level)

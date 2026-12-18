@@ -33,8 +33,16 @@ def diff(before: dict, after: dict) -> dict:
         elif n is None:
             nodes.append({**o, "status": REMOVED})
         elif _sig(o) != _sig(n):
-            nodes.append({**n, "status": CHANGED, "previous": {
-                "identifying_attributes": o.get("identifying_attributes"), "parent_id": o.get("parent_id")}})
+            nodes.append(
+                {
+                    **n,
+                    "status": CHANGED,
+                    "previous": {
+                        "identifying_attributes": o.get("identifying_attributes"),
+                        "parent_id": o.get("parent_id"),
+                    },
+                }
+            )
         else:
             nodes.append({**n, "status": UNCHANGED})
 
@@ -50,8 +58,7 @@ def diff(before: dict, after: dict) -> dict:
     old_e = {_edge_key(e): e for e in before["edges"]}
     new_e = {_edge_key(e): e for e in after["edges"]}
     edges = [
-        {**(new_e.get(k) or old_e[k]),
-         "status": ADDED if k not in old_e else REMOVED if k not in new_e else UNCHANGED}
+        {**(new_e.get(k) or old_e[k]), "status": ADDED if k not in old_e else REMOVED if k not in new_e else UNCHANGED}
         for k in old_e.keys() | new_e.keys()
     ]
 
@@ -59,8 +66,7 @@ def diff(before: dict, after: dict) -> dict:
     for n in nodes:
         if n["kind"] in ("resource", "data source"):
             summary[n["status"]] += 1
-    edge_summary = {s: sum(1 for e in edges if e["status"] == s and e["kind"] != "contains")
-                    for s in (ADDED, REMOVED)}
+    edge_summary = {s: sum(1 for e in edges if e["status"] == s and e["kind"] != "contains") for s in (ADDED, REMOVED)}
 
     nodes.sort(key=lambda n: n["id"])
     edges.sort(key=_edge_key)

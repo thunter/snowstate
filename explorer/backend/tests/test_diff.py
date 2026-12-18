@@ -4,8 +4,15 @@ from diff import diff
 
 
 def node(id, kind="resource", parent=None, attrs=None):
-    return {"id": id, "label": id, "kind": kind, "parent_id": parent, "type": None, "provider": None,
-            "identifying_attributes": attrs}
+    return {
+        "id": id,
+        "label": id,
+        "kind": kind,
+        "parent_id": parent,
+        "type": None,
+        "provider": None,
+        "identifying_attributes": attrs,
+    }
 
 
 def edge(s, t, kind="dependency"):
@@ -13,10 +20,8 @@ def edge(s, t, kind="dependency"):
 
 
 def test_added_removed_changed_unchanged():
-    before = {"nodes": [node("s#a"), node("s#b", attrs={"name": "B"}), node("s#c")],
-              "edges": [edge("s#a", "s#c")]}
-    after = {"nodes": [node("s#a"), node("s#b", attrs={"name": "B2"}), node("s#d")],
-             "edges": [edge("s#a", "s#d")]}
+    before = {"nodes": [node("s#a"), node("s#b", attrs={"name": "B"}), node("s#c")], "edges": [edge("s#a", "s#c")]}
+    after = {"nodes": [node("s#a"), node("s#b", attrs={"name": "B2"}), node("s#d")], "edges": [edge("s#a", "s#d")]}
     d = diff(before, after)
     status = {n["id"]: n["status"] for n in d["nodes"]}
     assert status == {"s#a": "unchanged", "s#b": "changed", "s#c": "removed", "s#d": "added"}
@@ -28,9 +33,11 @@ def test_added_removed_changed_unchanged():
 
 def test_instance_change_marks_parent_resource_changed():
     r = node("s#r")
-    before = {"nodes": [r, node("s#r[\"a\"]#instance", "instance", "s#r")], "edges": []}
-    after = {"nodes": [r, node("s#r[\"a\"]#instance", "instance", "s#r"),
-                       node("s#r[\"b\"]#instance", "instance", "s#r")], "edges": []}
+    before = {"nodes": [r, node('s#r["a"]#instance', "instance", "s#r")], "edges": []}
+    after = {
+        "nodes": [r, node('s#r["a"]#instance', "instance", "s#r"), node('s#r["b"]#instance', "instance", "s#r")],
+        "edges": [],
+    }
     d = diff(before, after)
     assert {n["id"]: n["status"] for n in d["nodes"]}["s#r"] == "changed"
     assert d["summary"]["resources"]["changed"] == 1

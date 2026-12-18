@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Explorer, the read-only web UI, now lives in `explorer/`, with its own CI checks that run when it changes. Its demo
+  generator refuses any database not marked demo or dev.
 - `gc` reads stage object ages on the 1st to the 9th of the month too. Before, those days' dates didn't parse,
   so every body counted as of unknown age and none were collected.
 - Development builds report the version from the last release tag (`v0.1.0-4-g…`), not the `v0` major tag.
