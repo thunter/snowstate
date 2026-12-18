@@ -1,0 +1,90 @@
+# Snowstate Explorer
+
+A read-only web UI for [snowstate](../sf_tf_backend), the Terraform/OpenTofu
+state backend that stores state in Snowflake. It runs as a Snowflake App
+Runtime (SAR) app: users sign in with their Snowflake login (SSO), and the app
+reads the backend's tables and views with its own role.
+
+- **Timeline.** Pick a state, or a whole prefix to see every workspace as a
+  swimlane. Each dot is a version:
+  - size shows how much it changed
+  - colour shows the kind (CI apply, branch apply, local apply, restore, first version)
+  - a hollow dot is a branch apply
+  - an arc runs from a restore back to the version it restored
+  - a pulsing bar shows a lock that is still held
+
+  Audit events (locks with no write, force-unlocks, failures) are an overlay
+  you can toggle.
+- **Version panel.** Shows provenance (commit, ref, CI run, uncommitted-changes
+  warning), the structural changes against the previous or any chosen
+  version, and an ELK-laid-out resource graph coloured by diff.
+- **Estate map.** Every state, linked by its `terraform_remote_state` reads.
+- **Inventory.** Search every object deployed now.
+
+"Changed" means structural change: objects added or removed, or whose
+identifying attributes or dependencies changed. snowstate never stores
+attribute values, so the app can't show a full plan diff, and it never reads
+state bodies.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `backend/` | FastAPI app: `queries.py` is the SQL contract against snowstate's views; `diff.py` is the structural diff; it also serves `frontend/dist` |
+| `frontend/` | React + TypeScript + Vite. Graphs use Cytoscape.js + ELK; the timeline uses D3 |
+| `demo-data/` | `generate.sh` builds a realistic 8-state history in `TF_STATE_DEV.DEMO_BACKEND` |
+| `sql/00_accountadmin_setup.sql` | One-off setup, run once as ACCOUNTADMIN: the app owner role, schema, read grants and build EAI |
+| `app.yml` | SAR manifest (v2, Python, serverless) |
+
+## Backends
+
+The header picker lists every schema the app's role can see that contains
+snowstate's `STATE_VERSIONS` table. Schemas that predate migration 0002
+(Inventory) are listed but flagged "needs migration 0002". To show a backend,
+grant the app role `USAGE` on its schema and `SELECT` on its tables and views.
+The default is `SNOWSTATE_DEFAULT_BACKEND` in `app.yml`.
+
+## Local development
+
+```bash
+# API on :8080, using your snow CLI connection
+cd backend && uv venv --python 3.13 .venv && uv pip install --python .venv/bin/python -r requirements.txt pytest httpx
+SNOWFLAKE_CONNECTION_NAME=snowstate_dev .venv/bin/python -m uvicorn main:app --reload --port 8080
+
+# UI with hot reload on :5173; it proxies /api to :8080
+cd frontend && npm ci && npm run dev
+```
+
+## Demo data
+
+```bash
+demo-data/generate.sh
+```
+
+The script runs snowstate's migrations, then 69 real `terraform apply` runs
+through `snowstate exec` against free `terraform_data` stand-in resources:
+networks, RBAC, a warehouse and an ingest service across dev, staging and
+prod. Each run carries faked GitHub Actions provenance. The story also
+includes a restore and an apply killed mid-run, which leaves its lock held.
+
+The runs all happen within minutes, so the script finishes with
+`.work/backdate.sql`. That script spreads the timestamps (and fills in
+plausible authors) over about 90 days, and it only ever touches the demo
+schema. Re-running the script replays the story on top of the existing
+history.
+
+## Tests
+
+```bash
+cd backend && .venv/bin/python -m pytest -q   # integration tests hit real Snowflake (DEMO and SAMPLE backends)
+cd frontend && npm test                       # unit tests for tree, timeline and graph logic
+node frontend/scripts/shots.mjs               # screenshots of a running app into /tmp/snowstate-shots
+```
+
+## Deploy
+
+1. Run `sql/00_accountadmin_setup.sql` once, as ACCOUNTADMIN.
+2. Deploy with `snow app deploy --connection <a connection using role SNOWSTATE_APP_DEV>`.
+   The first serverless deploy can wait up to a few hours for the account's
+   app URL certificate.
+3. Share it with `GRANT USAGE ON APPLICATION SERVICE TF_STATE_DEV.APPS.SNOWSTATE_UI TO ROLE <role>;`

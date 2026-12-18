@@ -1,0 +1,20 @@
+# snowstate config for generating the Snowstate Explorer demo backend.
+# The account, user and key come from the environment, for example
+# SNOWSTATE_SNOWFLAKE__ACCOUNT, SNOWSTATE_SNOWFLAKE__USER and
+# SNOWSTATE_SNOWFLAKE__PRIVATE_KEY_PATH, matching your `snowstate_dev` snow CLI connection.
+snowflake:
+  role: SNOWSTATE_DEV
+  warehouse: SNOWSTATE_DEV_WH
+  database: TF_STATE_DEV
+  schema: DEMO_BACKEND
+  auth: keypair
+  query_tag: snowstate-demo
+
+audit:
+  log_reads: false # keep the audit overlay to writes, locks and restores
+
+inventory:
+  enabled: true
+  # The demo resources are terraform_data, whose `input` carries the
+  # stand-in object's name; keep it so the UI can show identifying changes.
+  identity_attributes: [name, fully_qualified_name, arn, self_link, input]

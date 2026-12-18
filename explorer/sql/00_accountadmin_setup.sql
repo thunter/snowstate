@@ -1,0 +1,67 @@
+-- Snowstate Explorer: one-off account setup.
+-- Run once as ACCOUNTADMIN. Safe to re-run.
+--
+-- Creates the role that owns the SAR app (ownership of an application
+-- service cannot be transferred later, so this must exist first), the schema
+-- the app lives in, and read access to the snowstate backends it visualises.
+-- BIND SERVICE ENDPOINT is already granted to PUBLIC in this account.
+
+USE ROLE ACCOUNTADMIN;
+
+-- 1. App owner role -----------------------------------------------------------
+CREATE ROLE IF NOT EXISTS SNOWSTATE_APP_DEV
+  COMMENT = 'Owns the Snowstate Explorer SAR app; read-only on snowstate backends';
+GRANT ROLE SNOWSTATE_APP_DEV TO USER <your_user>;
+GRANT ROLE SNOWSTATE_APP_DEV TO ROLE SYSADMIN;
+
+GRANT USAGE ON WAREHOUSE SNOWSTATE_DEV_WH TO ROLE SNOWSTATE_APP_DEV;
+
+-- 2. Where the app lives ------------------------------------------------------
+CREATE SCHEMA IF NOT EXISTS TF_STATE_DEV.APPS
+  COMMENT = 'Snowstate Explorer application service and artifact repository';
+GRANT USAGE ON DATABASE TF_STATE_DEV TO ROLE SNOWSTATE_APP_DEV;
+GRANT USAGE ON SCHEMA TF_STATE_DEV.APPS TO ROLE SNOWSTATE_APP_DEV;
+GRANT CREATE APPLICATION SERVICE ON SCHEMA TF_STATE_DEV.APPS TO ROLE SNOWSTATE_APP_DEV;
+GRANT CREATE ARTIFACT REPOSITORY ON SCHEMA TF_STATE_DEV.APPS TO ROLE SNOWSTATE_APP_DEV;
+GRANT CREATE STAGE ON SCHEMA TF_STATE_DEV.APPS TO ROLE SNOWSTATE_APP_DEV;
+
+-- 3. Demo backend schema, owned by the backend dev role -----------------------
+-- Created here (rather than by `snowstate migrate`) so the future grants
+-- below are in place before any snowstate objects exist.
+CREATE SCHEMA IF NOT EXISTS TF_STATE_DEV.DEMO_BACKEND
+  COMMENT = 'Generated snowstate demo data for Snowstate Explorer';
+GRANT OWNERSHIP ON SCHEMA TF_STATE_DEV.DEMO_BACKEND TO ROLE SNOWSTATE_DEV COPY CURRENT GRANTS;
+
+-- 4. Read-only access to snowstate backends -----------------------------------
+-- The app reads only views plus LOCKS / AUDIT_LOG; SELECT on tables is needed
+-- for those two.
+GRANT USAGE ON SCHEMA TF_STATE_DEV.SAMPLE_BACKEND TO ROLE SNOWSTATE_APP_DEV;
+GRANT SELECT ON ALL TABLES IN SCHEMA TF_STATE_DEV.SAMPLE_BACKEND TO ROLE SNOWSTATE_APP_DEV;
+GRANT SELECT ON ALL VIEWS  IN SCHEMA TF_STATE_DEV.SAMPLE_BACKEND TO ROLE SNOWSTATE_APP_DEV;
+GRANT SELECT ON FUTURE TABLES IN SCHEMA TF_STATE_DEV.SAMPLE_BACKEND TO ROLE SNOWSTATE_APP_DEV;
+GRANT SELECT ON FUTURE VIEWS  IN SCHEMA TF_STATE_DEV.SAMPLE_BACKEND TO ROLE SNOWSTATE_APP_DEV;
+
+GRANT USAGE ON SCHEMA TF_STATE_DEV.DEMO_BACKEND TO ROLE SNOWSTATE_APP_DEV;
+GRANT SELECT ON ALL TABLES IN SCHEMA TF_STATE_DEV.DEMO_BACKEND TO ROLE SNOWSTATE_APP_DEV;
+GRANT SELECT ON ALL VIEWS  IN SCHEMA TF_STATE_DEV.DEMO_BACKEND TO ROLE SNOWSTATE_APP_DEV;
+GRANT SELECT ON FUTURE TABLES IN SCHEMA TF_STATE_DEV.DEMO_BACKEND TO ROLE SNOWSTATE_APP_DEV;
+GRANT SELECT ON FUTURE VIEWS  IN SCHEMA TF_STATE_DEV.DEMO_BACKEND TO ROLE SNOWSTATE_APP_DEV;
+
+-- Optional: older backends (still on migration 0001; the app shows them as
+-- "needs migration 0002"). Uncomment to make them visible in the picker.
+-- GRANT USAGE ON DATABASE TF_STATE_PLAY TO ROLE SNOWSTATE_APP_DEV;
+-- GRANT USAGE ON SCHEMA TF_STATE_PLAY.BACKEND TO ROLE SNOWSTATE_APP_DEV;
+-- GRANT SELECT ON ALL TABLES IN SCHEMA TF_STATE_PLAY.BACKEND TO ROLE SNOWSTATE_APP_DEV;
+-- GRANT SELECT ON ALL VIEWS  IN SCHEMA TF_STATE_PLAY.BACKEND TO ROLE SNOWSTATE_APP_DEV;
+
+-- 5. Build-time egress for the SAR builder ----------------------------------
+-- The remote build runs `npm ci` and `pip install`, so it needs PyPI and npm.
+-- The running app needs no egress.
+CREATE NETWORK RULE IF NOT EXISTS TF_STATE_DEV.APPS.SNOWSTATE_UI_BUILD_EGRESS
+  MODE = EGRESS TYPE = HOST_PORT
+  VALUE_LIST = ('pypi.org', 'files.pythonhosted.org', 'registry.npmjs.org');
+CREATE EXTERNAL ACCESS INTEGRATION IF NOT EXISTS SNOWSTATE_UI_BUILD_EAI
+  ALLOWED_NETWORK_RULES = (TF_STATE_DEV.APPS.SNOWSTATE_UI_BUILD_EGRESS)
+  ENABLED = TRUE
+  COMMENT = 'Package downloads for the Snowstate Explorer SAR build';
+GRANT USAGE ON INTEGRATION SNOWSTATE_UI_BUILD_EAI TO ROLE SNOWSTATE_APP_DEV;
