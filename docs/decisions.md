@@ -642,3 +642,9 @@ in `terraform_data`, whose values are typed objects that no allowlist would keep
 views by any path; that a sensitive marking wins over the allowlist is proven by the extraction tests on fixtures real
 Terraform and OpenTofu wrote, since showing it end to end would need a provider download. `migrate --dry-run` reports
 migrations only, not the combined views it would rebuild.
+
+**D94. M8 is done (VERIFY, 2026-12-19).** `TestInstallFromNothing` passed on the trial account with the binary from
+`main` after M9: a first install killed at `doctor`, a re-run that finished it, and a later Foundation change. Its
+cleanup left no `IT_INSTALL_%` database, role or warehouse. The three recovery drills are not run again: #10 ran them on
+the same Foundation code, which the embedded copy is tested to match, and they need `ACCOUNTADMIN`. Re-run them if the
+Foundation's roles or grants change.

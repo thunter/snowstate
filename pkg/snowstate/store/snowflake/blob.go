@@ -138,8 +138,7 @@ func (s *Store) ListBlobs(ctx context.Context) ([]store.Blob, error) {
 				if !ok {
 					continue
 				}
-				at, _ := time.Parse(time.RFC1123, modified) // zero means "unknown age"
-				out = append(out, store.Blob{Path: rel, Key: path.Dir(rel), LastModified: at})
+				out = append(out, store.Blob{Path: rel, Key: path.Dir(rel), LastModified: listTime(modified)})
 			}
 			return rows.Err()
 		}()
@@ -148,4 +147,12 @@ func (s *Store) ListBlobs(ctx context.Context) ([]store.Blob, error) {
 		}
 	}
 	return out, nil
+}
+
+// listTime parses a stage LIST last_modified value. Snowflake writes the day
+// without a leading zero ("Sat, 5 Dec 2026 ..."), which time.RFC1123 rejects.
+// A value that doesn't parse gives the zero time, meaning "unknown age".
+func listTime(s string) time.Time {
+	t, _ := time.Parse("Mon, 2 Jan 2006 15:04:05 MST", s)
+	return t
 }

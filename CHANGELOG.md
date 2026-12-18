@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `gc` reads stage object ages on the 1st to the 9th of the month too. Before, those days' dates didn't parse,
+  so every body counted as of unknown age and none were collected.
+- Development builds report the version from the last release tag (`v0.1.0-4-g…`), not the `v0` major tag.
 - gosnowflake 2.4.1. State bodies are uploaded to the stage with `UploadStream` instead of the deprecated
   `WithFilePutStream`, still stored exactly as gzipped.
 - In `schema_per_project` tenancy, every Inventory and graph view is combined across projects in `CONTROL`, and links
