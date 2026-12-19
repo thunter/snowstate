@@ -699,5 +699,5 @@ without SSO; `--sso` keeps `externalbrowser` for accounts that have one. That ne
 floor is raised in both dependency lists, and the local one adds the `secure-local-storage` extra (keyring) so tokens
 are cached across restarts. The same run showed two fixes: the pool was built before its size was set, so local
 Explorer opened several connections (one sign-in each), and errors were logged without their cause. Snowflake says the
-integration is still being rolled out to all accounts; the README says how to check. VERIFY: against the trial
-account the OAuth flow reaches the browser step (the probe stopped it there); the owner confirms the sign-in itself.
+integration is still being rolled out to all accounts; the README says how to check. VERIFY: on the trial account,
+where `SNOWFLAKE$LOCAL_APPLICATION` is enabled, the owner signed in through Snowflake's login page and Explorer loaded.
