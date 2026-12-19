@@ -57,14 +57,20 @@ LOCAL_ENV = {
     "user": "SNOWSTATE_EXPLORER_USER",
     "role": "SNOWSTATE_EXPLORER_ROLE",
     "warehouse": "SNOWSTATE_EXPLORER_WAREHOUSE",
+    "sso": "SNOWSTATE_EXPLORER_SSO",
 }
 
 
 def local_params(env: Mapping[str, str]) -> dict:
     """Your own sign-in through the browser, for Explorer run on your computer.
-    The ID token is cached where the account allows it, so restarts don't ask again."""
-    params = {k: env[v] for k, v in LOCAL_ENV.items() if env.get(v)}
-    params["authenticator"] = "externalbrowser"
+
+    By default it is Snowflake's built-in OAuth for local applications
+    (SNOWFLAKE$LOCAL_APPLICATION): Snowflake's own login page, so it needs no
+    SSO. With sso set, it is externalbrowser through the account's identity
+    provider. Tokens are cached in the OS credential store, so restarts don't
+    ask again."""
+    params = {k: env[v] for k, v in LOCAL_ENV.items() if env.get(v) and k != "sso"}
+    params["authenticator"] = "externalbrowser" if env.get(LOCAL_ENV["sso"]) else "OAUTH_AUTHORIZATION_CODE"
     params["client_store_temporary_credential"] = True
     return params
 
@@ -95,6 +101,11 @@ class OwnerPool:
     """A small pool of owner's-rights connections; every request shares the identity."""
 
     def __init__(self, size: int = 4) -> None:
+        self.resize(size)
+
+    def resize(self, size: int) -> None:
+        """Set the size. Only before the first request: it drops the pool's state."""
+        self.size = size
         self._idle: queue.LifoQueue = queue.LifoQueue(maxsize=size)
         self._sem = threading.BoundedSemaphore(size)
 

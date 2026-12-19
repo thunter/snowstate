@@ -17,7 +17,7 @@ rules apply here too. Run, test and deploy commands are in `README.md`.
   run** on the dev account. M10 replaces it and deletes it (#40).
 - Lint with `uvx ruff@0.17.8 check backend demo-data local.py` (rules in `ruff.toml`).
   The demo generator refuses any database not marked demo or dev.
-- Run locally with `uv run local.py --account ... --user ...` (externalbrowser, your own role, 127.0.0.1 only).
+- Run locally with `uv run local.py --account ... --user ...` (browser sign-in via Snowflake's local-application OAuth or `--sso`, your own role, 127.0.0.1 only).
 
 ## Decisions and why
 

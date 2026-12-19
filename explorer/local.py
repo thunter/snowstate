@@ -1,6 +1,7 @@
 """Run Explorer on your own computer: `uv run local.py --account ORG-ACCOUNT --user YOU`.
 
-You sign in through your browser (externalbrowser), and Explorer reads with your
+You sign in through your browser (Snowflake's own login page, or your SSO with
+--sso), and Explorer reads with your
 own role, so it shows the snowstate backends that role can see. It listens on
 127.0.0.1 only: this is the one standalone mode, and to share Explorer you
 deploy it on SAR instead (SPEC §14.4).
@@ -24,7 +25,7 @@ HOST = "127.0.0.1"
 ALLOWED_HOSTS = ["127.0.0.1", "localhost"]
 
 sys.path.insert(0, str(BACKEND))
-from snowflake_access import LOCAL_ENV
+from snowflake_access import LOCAL_ENV, pool
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -33,6 +34,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--user", help="your Snowflake user name (the browser sign-in asks if left out)")
     p.add_argument("--role", help="role to use; defaults to your default role")
     p.add_argument("--warehouse", help="warehouse to use; defaults to your default warehouse")
+    p.add_argument("--sso", action="store_true", help="sign in through your account's SSO identity provider instead")
     p.add_argument("--port", type=int, default=8080, help="port on 127.0.0.1 (default 8080)")
     return p.parse_args(argv)
 
@@ -43,7 +45,7 @@ def server_config(args: argparse.Namespace) -> dict:
 
 def connection_env(args: argparse.Namespace) -> dict[str, str]:
     """What the server reads to sign you in (see snowflake_access.local_params)."""
-    return {name: getattr(args, key) for key, name in LOCAL_ENV.items() if getattr(args, key)}
+    return {name: str(v) if v is not True else "1" for key, name in LOCAL_ENV.items() if (v := getattr(args, key))}
 
 
 def apply_env(args: argparse.Namespace, environ) -> None:
@@ -52,7 +54,7 @@ def apply_env(args: argparse.Namespace, environ) -> None:
         environ.pop(name, None)
     environ.update(connection_env(args))
     # One connection: each one would need its own browser sign-in.
-    environ["SNOWSTATE_POOL_SIZE"] = "1"
+    pool.resize(1)
 
 
 def guard(app):

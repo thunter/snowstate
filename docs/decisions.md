@@ -690,3 +690,14 @@ without readable Explorer views, and a denied read name that grant too. It refus
 sources are newer than the build. The cached ID token sits in the OS credential store, which the README says. VERIFY: the launcher serves on
 127.0.0.1 only (checked with `lsof`); a browser sign-in itself needs a person at the browser, so it is left for the owner
 to confirm.
+
+**D99. Local sign-in uses Snowflake's local-application OAuth (#35).** The first real run of D98 failed on the trial
+account: `externalbrowser` is SAML only, and an account without an identity provider rejects it (390190) before any
+browser opens. Local Explorer now signs in with the connector's `OAUTH_AUTHORIZATION_CODE` authenticator, which uses
+Snowflake's built-in `SNOWFLAKE$LOCAL_APPLICATION` integration and Snowflake's own login page, so any account works
+without SSO; `--sso` keeps `externalbrowser` for accounts that have one. That needs connector 3.16 or later, so the
+floor is raised in both dependency lists, and the local one adds the `secure-local-storage` extra (keyring) so tokens
+are cached across restarts. The same run showed two fixes: the pool was built before its size was set, so local
+Explorer opened several connections (one sign-in each), and errors were logged without their cause. Snowflake says the
+integration is still being rolled out to all accounts; the README says how to check. VERIFY: against the trial
+account the OAuth flow reaches the browser step (the probe stopped it there); the owner confirms the sign-in itself.

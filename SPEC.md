@@ -990,8 +990,8 @@ The M1–M6 acceptance criteria also include the G7 requirements: `TestImportBou
 
 | | SAR | Local |
 |---|---|---|
-| Where | The Install's account, on serverless compute | The user's own computer. No container image, because `externalbrowser` needs the browser on the same machine |
-| Sign-in | Snowflake sign-on | `externalbrowser` |
+| Where | The Install's account, on serverless compute | The user's own computer. No container image, because browser sign-in needs the browser on the same machine |
+| Sign-in | Snowflake sign-on | Browser: Snowflake's OAuth for local applications, or `externalbrowser` with `--sso` (D99) |
 | Reads as | Its own role, `<DB>_EXPLORER`, granted `<DB>_READER` (owner's rights) | The person's own role, which needs `<DB>_READER` (caller's rights) |
 | Started by | `snowstate install --explorer` | `uv run` in `explorer/`. Python and `uv` are stated requirements |
 
@@ -1017,7 +1017,7 @@ The M1–M6 acceptance criteria also include the G7 requirements: `TestImportBou
 **Acceptance:**
 - **Views:** Explorer reads no table. A role holding only `<DB>_READER` sees the timeline, locks, audit overlay, graphs and Inventory. Tests check that the new views expose no lock ID, free text or address.
 - **SAR:** `install --explorer` deploys Explorer to a test Install from an empty start, a re-run changes nothing, and teardown removes Explorer.
-- **Local:** Explorer runs locally with `externalbrowser` against the same Install.
+- **Local:** Explorer runs locally with a browser sign-in against the same Install.
 - **Build access:** the PyPI VERIFY result is recorded, and `--build-integration` works with the SQL `seed --explorer-build` prints.
 - **Gate:** CI is green, including the Explorer checks.
 

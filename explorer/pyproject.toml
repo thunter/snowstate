@@ -7,7 +7,7 @@ requires-python = ">=3.13"
 dependencies = [
     "fastapi>=0.115,<1",
     "uvicorn>=0.32,<1",
-    "snowflake-connector-python>=3.12,<5",
+    "snowflake-connector-python[secure-local-storage]>=3.16,<5",
 ]
 
 [tool.uv]

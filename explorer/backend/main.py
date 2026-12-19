@@ -53,7 +53,7 @@ def _not_ready(_req, exc):
 @app.exception_handler(snowflake.connector.errors.Error)
 def _snowflake(_req, exc):
     # Log the detail; send a plain message, never Snowflake's text, which can quote SQL.
-    log.exception("snowflake error")
+    log.error("snowflake error %s", getattr(exc, "errno", None), exc_info=exc)
     errno = getattr(exc, "errno", None)
     msg = (
         "This role can't read that object: it needs the Install's reader role, <DB>_READER."

@@ -27,7 +27,8 @@ def test_there_is_no_option_to_listen_elsewhere():
         local.parse_args(["--account", "ORG-ACCT", "--host", "0.0.0.0"])
 
 
-def test_it_signs_in_through_the_browser_as_you():
+def test_it_signs_in_on_snowflakes_own_page_in_your_browser():
+    # Snowflake's built-in OAuth for local applications: no SSO needed.
     args = local.parse_args(["--account", "ORG-ACCT", "--user", "ME", "--role", "ANALYST", "--warehouse", "WH"])
     params = snowflake_access.local_params(local.connection_env(args))
     assert params == {
@@ -35,9 +36,19 @@ def test_it_signs_in_through_the_browser_as_you():
         "user": "ME",
         "role": "ANALYST",
         "warehouse": "WH",
-        "authenticator": "externalbrowser",
+        "authenticator": "OAUTH_AUTHORIZATION_CODE",
         "client_store_temporary_credential": True,
     }
+
+
+def test_an_account_with_sso_can_sign_in_through_its_identity_provider():
+    args = local.parse_args(["--account", "ORG-ACCT", "--sso"])
+    assert snowflake_access.local_params(local.connection_env(args))["authenticator"] == "externalbrowser"
+
+
+def test_it_opens_one_connection_so_you_sign_in_once():
+    local.apply_env(local.parse_args(["--account", "ORG-ACCT"]), {})
+    assert snowflake_access.pool.size == 1
 
 
 def test_role_and_warehouse_are_optional():
@@ -64,13 +75,15 @@ def test_a_role_that_sees_no_backend_is_told_which_grant_is_missing(monkeypatch)
 def test_uv_installs_what_sar_installs():
     project = tomllib.loads((EXPLORER / "pyproject.toml").read_text())["project"]
     sar = [line.strip() for line in (EXPLORER / "backend" / "requirements.txt").read_text().splitlines()]
-    assert sorted(project["dependencies"]) == sorted(r for r in sar if r and not r.startswith("#"))
+    # Locally the connector also gets keyring, so a restart reuses your sign-in.
+    local_deps = [d.replace("[secure-local-storage]", "") for d in project["dependencies"]]
+    assert sorted(local_deps) == sorted(r for r in sar if r and not r.startswith("#"))
 
 
 def test_settings_left_in_the_shell_from_an_earlier_run_are_cleared():
-    environ = {"SNOWSTATE_EXPLORER_ROLE": "OLD_ROLE", "SNOWSTATE_POOL_SIZE": "8", "HOME": "/h"}
+    environ = {"SNOWSTATE_EXPLORER_ROLE": "OLD_ROLE", "SNOWSTATE_EXPLORER_SSO": "1", "HOME": "/h"}
     local.apply_env(local.parse_args(["--account", "ORG-ACCT"]), environ)
-    assert environ == {"SNOWSTATE_EXPLORER_ACCOUNT": "ORG-ACCT", "SNOWSTATE_POOL_SIZE": "1", "HOME": "/h"}
+    assert environ == {"SNOWSTATE_EXPLORER_ACCOUNT": "ORG-ACCT", "HOME": "/h"}
 
 
 def test_another_site_cannot_reach_it_through_a_rebound_name():
@@ -96,6 +109,17 @@ def test_a_backend_without_explorer_views_may_lack_a_grant_or_a_migration(monkey
     monkeypatch.setattr(db, "resolve", not_ready)
     detail = TestClient(main.app).get("/api/states?backend=DB.BACKEND").json()["detail"]
     assert "migrate" in detail and "<DB>_READER" in detail
+
+
+def test_a_snowflake_error_is_logged_with_its_cause(monkeypatch, caplog):
+    import snowflake.connector
+
+    def failed(_backend):
+        raise snowflake.connector.errors.DatabaseError(msg="sign-in failed", errno=390190)
+
+    monkeypatch.setattr(db, "resolve", failed)
+    TestClient(main.app, raise_server_exceptions=False).get("/api/states")
+    assert any(r.exc_info and r.exc_info[1].errno == 390190 for r in caplog.records)
 
 
 def test_an_object_the_role_cannot_read_names_the_grant(monkeypatch):
