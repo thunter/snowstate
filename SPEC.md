@@ -1005,7 +1005,7 @@ The M1–M6 acceptance criteria also include the G7 requirements: `TestImportBou
 - Each step is documented as a command to run by hand.
 
 **Build access (ADR 0001).** Explorer follows SAR's documented build. `snow app deploy` uploads the source, and Snowflake runs the `app.yml` steps itself: `npm ci`, `pip install` into `.python_packages`, and `npm run build`. Nothing is built on the deployer's computer or in snowstate's release. Snowflake's remote build already allows npm, and the docs don't say whether it allows PyPI.
-- **Default:** no integration. VERIFY that the remote build reaches PyPI without `build_eai`, and record the result and the CPU type if it shows.
+- **Default:** no integration. VERIFY that the remote build reaches PyPI without `build_eai`, and record the result and the CPU type if it shows. Not yet answered: the trial account can't run SAR builds at all (D100), so this needs a non-trial account.
 - **If PyPI is blocked, or the owner requires a mirror:** `snowstate seed --explorer-build [--hosts …]` prints SQL for a narrow network rule (PyPI's hosts by default, or the owner's mirror), an integration over it, and `USAGE` for `<DB>_EXPLORER`. The owner reviews it and runs it.
 
 `install --explorer --build-integration <name>` sets `build_eai`. snowstate never needs `CREATE INTEGRATION`, and the Seed doesn't change.

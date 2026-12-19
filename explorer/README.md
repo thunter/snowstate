@@ -82,7 +82,7 @@ message naming the grant it needs: an Install's reader role, `<DB>_READER`.
 
 ```bash
 # API on :8080, using a snow CLI connection (key pair or similar, so no browser)
-cd backend && uv venv --python 3.13 .venv && uv pip install --python .venv/bin/python -r requirements.txt pytest httpx
+cd backend && uv venv --python 3.13 .venv && uv pip install --python .venv/bin/python -r requirements.txt pytest httpx pyyaml
 SNOWFLAKE_CONNECTION_NAME=snowstate_dev .venv/bin/python -m uvicorn main:app --reload --port 8080
 
 # UI with hot reload on :5173; it proxies /api to :8080

@@ -701,3 +701,19 @@ are cached across restarts. The same run showed two fixes: the pool was built be
 Explorer opened several connections (one sign-in each), and errors were logged without their cause. Snowflake says the
 integration is still being rolled out to all accounts; the README says how to check. VERIFY: on the trial account,
 where `SNOWFLAKE$LOCAL_APPLICATION` is enabled, the owner signed in through Snowflake's login page and Explorer loaded.
+
+**D100. SAR's remote build on the trial account (#36).** VERIFY, not settled. Snowflake's docs say "Trial accounts don't
+support App Runtime", and the trial account bears that out. Each `snow app deploy` (Snowflake CLI 3.36.0, role
+`SNOWSTATE_APP_DEV`, schema `TF_STATE_DEV.APPS`) uploaded the source and created the artifact repository, then failed as
+the build started with `370001: Internal error ... 4236166124`. It failed the same way four times: Explorer without
+`build_eai`, again without it, Explorer with `SNOWSTATE_UI_BUILD_EAI` (PyPI and npm allowed), and a one-file
+standard-library app with no package installs. So the failure isn't about network access, and whether the remote build
+reaches PyPI without an integration is still unknown, as is the CPU type: both need a non-trial account. Until then
+#39 keeps the hosts an integration would need for PyPI: `pypi.org` and `files.pythonhosted.org` (npm is on SAR's
+default list). Two more findings:
+- The CLI now requires every `app.yml` command to be an argument list, run without a shell, and the old string commands
+  no longer validate. Explorer's `run` is now `["python", "serve.py"]`, and `serve.py` does what the shell line did: it
+  puts `.python_packages` on the path and listens on `0.0.0.0:$PORT`. The undocumented `dev` key is gone.
+- `snow app teardown` drops the service and its code stage but leaves the `<name>_REPO` artifact repository, so #38's
+  teardown must drop that too.
+All trial objects were dropped afterwards; none named `*_VERIFY36` remain.

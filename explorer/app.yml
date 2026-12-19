@@ -32,18 +32,21 @@ ignore:
   - __pycache__
   - "*.pyc"
   - .pytest_cache
+  - .ruff_cache
+  - backend/tests
+  - "*.tsbuildinfo"
+  - frontend/scripts
   - demo-data
   - sql
 
 install:
   commands:
-    - npm --prefix frontend ci --include=dev
-    - pip install --target .python_packages -r backend/requirements.txt
+    - ["npm", "--prefix", "frontend", "ci", "--include=dev"]
+    - ["pip", "install", "--target", ".python_packages", "-r", "backend/requirements.txt"]
 build:
   commands:
-    - npm --prefix frontend run build
-    - rm -rf frontend/node_modules
+    - ["npm", "--prefix", "frontend", "run", "build"]
+    - ["rm", "-rf", "frontend/node_modules"]
+# SAR runs commands without a shell; serve.py finds .python_packages and reads PORT.
 run:
-  command: 'P="$(pwd)"; PYTHONPATH="${P%/}/.python_packages" exec python -m uvicorn --app-dir backend main:app --host 0.0.0.0 --port "${PORT:-8080}"'
-dev:
-  command: 'cd backend && .venv/bin/python -m uvicorn main:app --reload --host 127.0.0.1 --port 8080'
+  command: ["python", "serve.py"]

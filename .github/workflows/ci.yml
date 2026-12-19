@@ -113,11 +113,11 @@ jobs:
           node-version: 22 # SAR runs Node.js 22
           cache: npm
           cache-dependency-path: explorer/frontend/package-lock.json
-      - run: uvx ruff@0.17.8 check backend demo-data local.py
-      - run: uvx ruff@0.17.8 format --check backend demo-data local.py
+      - run: uvx ruff@0.17.8 check backend demo-data local.py serve.py
+      - run: uvx ruff@0.17.8 format --check backend demo-data local.py serve.py
       - run: >-
           uv run --no-project --python 3.13 --with-requirements backend/requirements.txt
-          --with pytest --with httpx python -m pytest -q backend/tests demo-data/tests
+          --with pytest --with httpx --with pyyaml python -m pytest -q backend/tests demo-data/tests
       - run: npm ci --no-audit --no-fund
         working-directory: explorer/frontend
       - run: npm run build # type check, then build
